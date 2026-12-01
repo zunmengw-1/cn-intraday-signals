@@ -42,7 +42,7 @@ def test_estimate_minute_scales_uses_seeded_cache_sample_and_population_std(monk
     json.dumps(stats, allow_nan=False)  # 统计可直接写入训练报告。
 
 
-@pytest.mark.parametrize("dates, stock_day_count", [(("2024-06-03",), 2), (("2025-01-02",), 1)])  # 覆盖缓存截断和缓存包含验证日。
+@pytest.mark.parametrize("dates, stock_day_count", [(("2024-06-03",), 2), (("2026-01-05",), 1)])  # 覆盖缓存截断和缓存包含验证日。
 def test_estimate_minute_scales_rejects_inconsistent_cache(monkeypatch, dates, stock_day_count):  # 防止未核对的源被用于估计。
     """dates 是模拟缓存中的日期，stock_day_count 是调用者声明的行数。无效时要求抛出 ValueError。"""
     library = SimpleNamespace(cached_stock_days=lambda: iter(("SH600001", day) for day in dates))  # 向估计器提供合成缓存索引。
@@ -57,3 +57,21 @@ def test_estimate_minute_scales_rejects_inconsistent_cache(monkeypatch, dates, s
         minute_scale.estimate_minute_scales(  # 请求缓存中的全部股票日。
             library, None, stock_day_count, seed=7, fallback_scale=0.004,  # 使用实际失败场景的声明行数。
         )  # 开始估计并触发输入错误。
+
+
+def test_fitted_global_scale_includes_between_minute_dispersion(monkeypatch):  # 核对正式训练回退和 Huber 使用新标签的整体尺度。
+    """两组分钟的收益均值相距较远，批量方差必须计入组间差异。单样本和常量分钟回退到同一个整体值。"""
+    cache = [("SH600001", "2024-06-03")]  # 只允许读取这一个训练集股票日。
+    library = SimpleNamespace(cached_stock_days=lambda: iter(cache))  # 提供正式估计器要求的训练日枚举。
+    labels = np.array([-0.003, -0.001, 0.008, 0.006, 0.006])  # 第一个分钟有波动，第二个单样本，第三个收益完全相同。
+    t = np.datetime64(cache[0][1], "m") + np.array([600, 600, 601, 602, 602]).astype("timedelta64[m]")  # 将标签归入三个时点。
+    def batches(_library, _metadata, requests, *, rng):  # 给正式估计器输入带不等分组数的一分钟原始收益。
+        """传入源和训练日抽样请求，按预设顺序交付两批。"""
+        assert list(requests) == cache  # 尺度只能取训练缓存中的标签。
+        for subset in (slice(0, 3), slice(3, None)):  # 批次划分与分钟分组相互独立。
+            yield SimpleNamespace(y=labels[subset], t=t[subset])  # 各批按真实时间和原始数值参与整体矩计算。
+    monkeypatch.setattr(minute_scale, "iter_training_batches", batches)  # 保留正式估计逻辑，替换训练样本读取。
+    pooled, scales, stats = minute_scale.fit_label_scales(library, None, len(cache), seed=7)  # 取得正式入口的全局、分钟尺度和原始分钟统计。
+    assert pooled == float(np.float32(np.std(labels, ddof=0)))  # 对照所有原始样本的总体标准差，包含分钟之间的均值差。
+    np.testing.assert_allclose(scales[[0, 600, 601, 602, 1439]], [pooled, 0.001, pooled, pooled, pooled], rtol=1e-7)  # 未观测和自身无正尺度的分钟都复用本次总体尺度。
+    assert [row["samples"] for row in stats] == [2, 1, 2]  # 总体统计的每一条标签都进入对应的分钟分母。

@@ -3,7 +3,7 @@
 从策略目录运行以下小批试跑命令。输入是本机验收清单和 13 个股票日。
     trial_dir=$(mktemp -d /private/tmp/tcn-sample-trial.XXXXXX)
     python scripts/build_samples.py --metadata /private/tmp/qlib-sample-acceptance/metadata.json --stock-days /private/tmp/qlib-sample-acceptance/required_cases.csv --output "$trial_dir/results"
-成功时在结果目录写入 795 条候选及审计文件，终端显示写入条数与输出路径。
+成功时在结果目录写入 832 条候选和审计文件，其中 814 条有有效的一分钟标签，终端显示写入条数与输出路径。
 """
 
 import argparse  # 引入命令行参数解析器。

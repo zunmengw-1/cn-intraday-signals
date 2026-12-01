@@ -6,17 +6,19 @@ __pycache__/
 .venv/
 .env
 .env.*
-cache/
-data/
-output/
+/cache/
+/data/
+/output/
+/outputs/
 *.bin
 *.parquet
 *.pt
 *.npz
 *.docx
+*.log
 build/
 dist/
 *.egg-info/
 
-# 上级仓库忽略行情数据。此处允许提交行情读取源码。
+# Track market-data reader source code under src/data/
 !/src/data/

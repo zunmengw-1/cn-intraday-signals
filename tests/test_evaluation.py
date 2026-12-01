@@ -21,7 +21,7 @@ from src.models.training_data import (  # 使用统一的特征输入接口。
     prepare_model_inputs,  # 取得指定验证分钟的预期时间特征。
 )  # 完成特征接口导入。
 
-DAYS = ("2025-01-02", "2025-01-06")  # 使用两个验证日，以检验日期等权。
+DAYS = ("2026-01-05", "2026-01-06")  # 使用两个验证日，以检验日期等权。
 CODES = tuple(f"SH{600000 + i}" for i in range(23))  # 定义二十三个有序的合成沪市股票代码。
 
 
@@ -159,7 +159,7 @@ def test_evaluate_huber_uses_normalized_sample_weighted_loss(validation_data, in
     json.dumps(result, allow_nan=False)  # 所有场景下输出均可写入标准 JSON 日志。
 
 
-@pytest.mark.parametrize("dates", [[], [DAYS[0], DAYS[0]], [DAYS[0], "2025-07-01"], ["2025-01-03"]])  # 覆盖空、重复、测试期和非日历日期。
+@pytest.mark.parametrize("dates", [[], [DAYS[0], DAYS[0]], [DAYS[0], "2026-07-01"], ["2026-01-07"]])  # 覆盖空、重复、测试期和非日历日期。
 def test_evaluate_rejects_invalid_dates_before_reading(validation_data, dates):  # 防止无效日期范围触发验证读取。
     """传入无效日期序列，要求抛出 ValueError 并保持尚未读取任何行情。"""
     library, metadata, reads = validation_data  # 取得可观察读入过程的验证夹具。

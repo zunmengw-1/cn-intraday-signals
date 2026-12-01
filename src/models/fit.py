@@ -8,7 +8,10 @@ from time import perf_counter  # 记录训练用时。
 import numpy as np  # 将北京时间预测时刻换算为日内分钟。
 import torch  # 使用 PyTorch 损失和设备类型。
 
-from src.models.tcn import ReturnTCN  # 训练带收益率尺度的正式模型。
+from src.models.tcn import (  # 核对权重目标并训练带收益率尺度的正式模型。
+    ReturnTCN,  # 训练使用固定收益率尺度的 TCN。
+    target_metadata,  # 比较模型与当前采样器的目标及样本口径。
+)  # 完成模型接口导入。
 from src.models.training_data import (  # 导入训练与验证共用的特征组装入口。
     TorchTrainingBatch,  # 接收正式加载器的批次格式。
     prepare_model_inputs,  # 根据模型规格准备量价与时间通道。
@@ -28,12 +31,14 @@ def fit_epoch(  # 用一轮有效样本拟合 TCN。
     """以训练标签尺度归一化预测和标签，使用阈值为 1 的 Huber 损失。
 
     加载器交付 [B, 6, 30] 的量价张量和北京时间预测时刻，时钟按模型配置送到卷积或预测头。
-    标签形状为 [B]，表示下一分钟开盘至第 5 分钟收盘的对数收益率。
+    标签形状为 [B]，表示下一分钟从开盘到同一分钟收盘的对数收益率。
     模型启用分钟尺度时，按每条样本的预测时刻选取尺度。整轮及区间损失均按样本数加权。
     训练时间不含报告回调。
     无训练批次、批次上限非正或报告间隔非正时抛出 ValueError。
     损失非有限时在更新模型前抛出 FloatingPointError，回调异常原样传递。
     """
+    if target_metadata(model) != target_metadata(ReturnTCN):  # 正式训练加载器交付当前分钟目标及自然有效样本。
+        raise ValueError("模型原生标签、出分边界或样本范围与当前训练数据不一致")  # 在首次参数更新之前指出不匹配的旧模型。
     if max_batches is not None and max_batches < 1:  # 批次上限必须允许至少一次更新。
         raise ValueError("训练批次上限必须为正整数")  # 向调用方报告无效配置。
     if report_every < 1:  # 每个区间至少要有一批训练样本。

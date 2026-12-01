@@ -27,8 +27,9 @@ FEATURES = FIELDS[:6]  # 样本构造交付开高低收、成交量和成交额�
 TIME_FEATURES = ("is_afternoon", "session_progress")  # 八通道模型依次追加下午标记和时段进度。
 WINDOW = 30  # 每个输入窗口使用连续 30 根分钟线。
 ENTRY_OFFSET = 1  # 使用预测时点下一根分钟线的开盘价。
-HORIZON = 5  # 使用预测时点之后第五根分钟线的收盘价。
-RETURN_LABEL = "next_open_to_t_plus_5_close"  # 用固定名称记录该对数收益率口径。
+HORIZON = 1  # 退出价格取预测时点下一根分钟线的收盘价。
+CANDIDATE_END_OFFSET = HORIZON  # 预留同一连续竞价时段内的目标分钟，完整股票日有 177 个时间合格位置。
+RETURN_LABEL = "next_open_to_t_plus_1_close"  # 记录下一根分钟线开盘至收盘的对数收益率口径。
 SESSIONS = {  # 列出北京时间下参加采样的连续竞价时段。
     "morning": range(9 * 60 + 31, 11 * 60 + 31),  # 上午含 09:31 和 11:30。
     "afternoon": range(13 * 60 + 1, 14 * 60 + 58),  # 下午含 13:01 和 14:57。
@@ -76,11 +77,11 @@ def split_for(day):  # 根据交易日确定数据集。
 
     起止日期均含端点，超出研究日期范围时抛出 ValueError。
     """
-    if "2023-01-03" <= day <= "2024-12-31":  # 最早两年的数据用于训练。
+    if "2023-01-03" <= day <= "2025-12-31":  # 2023 至 2025 年三年全量数据用于训练。
         return "train"  # 返回训练集标识。
-    if "2025-01-02" <= day <= "2025-06-30":  # 2025 年上半年用于验证。
+    if "2026-01-01" <= day <= "2026-06-30":  # 2026 年上半年用于验证。
         return "validation"  # 返回验证集标识。
-    if "2025-07-01" <= day <= "2025-12-31":  # 2025 年下半年用于测试。
+    if "2026-07-01" <= day <= "2026-12-31":  # 2026 年下半年用于最终测试。
         return "test"  # 返回测试集标识。
     raise ValueError(f"{day} is outside the configured study dates")  # 拒绝范围外日期。
 
@@ -271,10 +272,10 @@ def _input_reasons(bars, minutes, bounds, halts, excluded):  # 批量检查各�
     lower_cents, upper_cents = bounds  # 取得涨跌停边界。
     missing, valid = input_quality(bars)  # 一次检查时段内每根分钟线的输入质量。
     first_prediction = WINDOW - 1  # 第一个具备完整历史的分钟行号。
-    end_prediction = max(first_prediction, len(minutes) - HORIZON)  # 只保留目标仍在时段内的预测分钟。
+    end_prediction = max(first_prediction, len(minutes) - CANDIDATE_END_OFFSET)  # 只保留下一根目标分钟与预测分钟同属一个时段的位置。
     reasons = np.full(len(minutes), None, dtype=object)  # 预留按分钟排列的判断结果。
     reasons[:first_prediction] = "insufficient_history"  # 先标记无法累积完整窗口的分钟。
-    reasons[end_prediction:] = "target_outside_session"  # 标记目标超出时段且历史已完整的分钟。
+    reasons[end_prediction:] = "target_outside_session"  # 下一根分钟线已越过连续竞价时段，无法取得目标。
     if first_prediction == end_prediction:  # 时段过短，找不到满足两个时间边界的预测分钟。
         return reasons  # 直接返回时间条件对应的原因。
     eligible = slice(first_prediction, end_prediction)  # 定位满足时间约束的预测分钟。
@@ -325,7 +326,7 @@ def sample_session(bars, minutes, bounds, halts, excluded=False) -> SessionSampl
 
     bounds 为以分计的跌停价和涨停价，halts 为从北京时间午夜起算的停复牌秒数区间。
     excluded 默认 False，表示不因市场异常排除时段。返回按时点排列的输入和事后标签，
-    收益率从预测时点后第一根的开盘到第五根的收盘计算，另附逐分钟原因。
+    收益率从预测时点下一根分钟线的开盘算到同一根的收盘，另附逐分钟原因。
     预测输入合格而事后标签不可用时，保留输入并将标签记为 NaN。
     """
     reasons = _input_reasons(bars, minutes, bounds, halts, excluded)  # 批量判断输入窗口的资格。
@@ -344,7 +345,7 @@ def sample_session(bars, minutes, bounds, halts, excluded=False) -> SessionSampl
     if not valid.all():  # 缺少正成交股数或成交额基准时，剔除相应候选。
         reasons[positions[~valid]] = "missing_positive_median"  # 记录归一化阶段的首个剔除原因。
         positions, x = positions[valid], x[valid]  # 同步筛选时点与特征，保持逐行对齐。
-    targets = positions + HORIZON  # 找到各候选之后五分钟的退出行。
+    targets = positions + HORIZON  # 找到下一根分钟线，在这根的收盘计算退出价格。
     label_reasons, y = _window_labels(bars, minutes, positions, targets, halts)  # 检查候选的未来买入与退出端并计算标签。
     reasons[positions] = label_reasons  # 将事后标签状态写到对应的预测分钟。
     y = y.astype(np.float64, copy=False)  # 统一时段数组的标签精度，符合训练和审计的交付约定。

@@ -15,7 +15,11 @@ from torch.nn.utils.parametrizations import weight_norm  # 对卷积核应用权
 
 from src.features.price_scale import PRICE_CHANNELS  # 统一识别已定稿的四列价格。
 from src.features.samples import (  # 复用正式采样的时间与量价口径。
+    CANDIDATE_END_OFFSET,  # 取得当前采样在每段结尾预留的分钟数。
+    ENTRY_OFFSET,  # 取得当前标签入场分钟的偏移。
     FEATURES,  # 确认后融合的卷积仅接收量价通道。
+    HORIZON,  # 取得当前标签退出分钟的偏移。
+    RETURN_LABEL,  # 取得当前训练标签名称。
     SESSIONS,  # 列出有完整历史的预测分钟。
     TIME_FEATURES,  # 取得预测头的时钟维数。
     WINDOW,  # 使用与采样一致的窗口长度。
@@ -26,6 +30,49 @@ _MINUTES_PER_DAY = 24 * 60  # 尺度表以北京时间自午夜起的分钟数�
 _DEFAULT_HIDDEN_CHANNELS = 16  # 默认及旧检查点使用的卷积宽度。
 _HEAD_HIDDEN_CHANNELS = 16  # 非线性预测头隐藏层的固定宽度。
 _NEGATIVE_SLOPE = 0.01  # LeakyReLU 在负值区域的斜率。
+
+TARGET_METADATA_KEYS = (  # 模型、检查点、预测导出和验证报告共用这些口径字段。
+    "return_label", "entry_offset_minutes", "exit_offset_minutes",  # 收益公式与两端行情位置。
+    "candidate_end_offset_minutes", "label_validity_policy", "label_training_support",  # 出分边界、验证标签筛选及训练样本筛选。
+)  # 字段均为独立于样本行数的模型级元数据。
+_LEGACY_CLOSE_LABEL = "close_to_t_plus_5_close"  # 最早的检查点由预测分钟收盘起算，未记录标签字段。
+_TARGET_OFFSETS = {  # 校验已发布检查点声明的入场与退出分钟。
+    _LEGACY_CLOSE_LABEL: (0, 5),  # 最早的五分钟收盘至收盘。
+    "next_open_to_t_plus_5_close": (1, 5),  # 第二版五分钟收益率从下一根开盘起算。
+    RETURN_LABEL: (ENTRY_OFFSET, HORIZON),  # 当前收益率取下一根开盘至同一根收盘。
+}  # 历史模型继续使用训练时的物理量。
+
+
+def target_metadata(model: nn.Module | type[nn.Module]) -> dict[str, str | int]:  # 取得模型原生的目标信息。
+    """model 为训练或出分模型。无目标属性的自定义基准使用当前正式目标。"""
+    return {key: getattr(model, key, getattr(ReturnTCN, key)) for key in TARGET_METADATA_KEYS}  # 返回可直接序列化的字段。
+
+
+def _restore_target(model: "ReturnTCN", config: dict) -> None:  # 按已存配置恢复目标与出分边界。
+    """config 为检查点中的训练配置。无标签字段的早期模型使用历史收盘至收盘口径，矛盾配置抛出 ValueError。"""
+    label = config.get("return_label", _LEGACY_CLOSE_LABEL)  # 有明确标签时优先沿用训练声明。
+    if label not in _TARGET_OFFSETS:  # 未知收益公式无法安全还原输出语义。
+        raise ValueError(f"未知的检查点收益标签 {label!r}")  # 保留实际字段便于追查。
+    entry, exit_offset = _TARGET_OFFSETS[label]  # 查出该公式允许的入场和退出行。
+    if "return_label" not in config and any(key in config for key in TARGET_METADATA_KEYS[1:]):  # 早期格式没有任何目标字段。
+        raise ValueError("检查点包含目标参数但缺少 return_label")  # 避免将损坏的新模型识别成早期模型。
+    if config.get("entry_offset_minutes", entry) != entry or config.get("exit_offset_minutes", exit_offset) != exit_offset:  # 核对两个端点。
+        raise ValueError(f"检查点标签 {label} 与入场或退出分钟不符")  # 禁止把权重解释成不同目标。
+    boundary = config.get("candidate_end_offset_minutes", config.get("candidate_horizon_minutes", exit_offset))  # 兼容旧配对实验的候选字段。
+    if type(boundary) is not int or boundary not in (1, 5) or boundary < exit_offset:  # 已发布模型使用一分钟或五分钟边界。
+        raise ValueError("检查点出分边界与收益期限不符")  # 保证出分分钟在其原生时段内。
+    if config.get("candidate_horizon_minutes", boundary) != boundary:  # 新旧字段同时出现时须一致。
+        raise ValueError("检查点中的两个出分边界不一致")  # 拒绝含糊的时段末尾。
+    if config.get("label_validity_policy", "native_horizon") != "native_horizon":  # 验证始终按所预测收益自身判断可用性。
+        raise ValueError("检查点声明了不支持的验证标签掩码")  # 避免混用训练和验证支持。
+    training_support = config.get("label_training_support", "native_horizon")  # 旧对照只在训练时附加五分钟掩码。
+    if training_support != "native_horizon" and (label, boundary, training_support) != (RETURN_LABEL, 5, "one_minute_and_legacy_five_minute_valid"):  # 校验已知的训练样本口径。
+        raise ValueError("检查点声明了不支持的训练标签掩码")  # 保留训练支持和验证口径的区分。
+    model.return_label = label  # 为用户和导出接口保留预测目标。
+    model.entry_offset_minutes = entry  # 保存预测时点到入场的距离。
+    model.exit_offset_minutes = exit_offset  # 保存预测时点到退出的距离。
+    model.candidate_end_offset_minutes = boundary  # 保存原生预测网格边界。
+    model.label_training_support = training_support  # 记录训练时实际使用的标签集合。
 
 
 def _main_conv(  # 构造带权重归一化和激活的时序卷积。
@@ -76,6 +123,12 @@ class _ResidualBlock(nn.Module):  # 定义带捷径的因果时序卷积块。
 class ReturnTCN(nn.Module):  # 定义用于预测单一收益率的 TCN。
     """接收训练加载器产生的 [批大小, 通道数, 30] 单精度特征张量。"""
 
+    return_label = RETURN_LABEL  # 新模型使用当前分钟标签。
+    entry_offset_minutes = ENTRY_OFFSET  # 从 t+1 的开盘价起算。
+    exit_offset_minutes = HORIZON  # 以 t+1 的收盘价退出。
+    candidate_end_offset_minutes = CANDIDATE_END_OFFSET  # 在两个时段的结尾预留原生退出分钟。
+    label_validity_policy = "native_horizon"  # 验证按所预测期限自身判断标签可用性。
+    label_training_support = "native_horizon"  # 正式训练使用这个期限的自然有效样本。
     return_scale: Tensor  # 保存全局尺度，便于使用统一单位计算验证损失。
     minute_return_scales: Tensor | None  # 可选的逐分钟训练尺度表，随模型保存和迁移。
     minute_price_multipliers: Tensor | None  # 可选的价格输入倍率表，与检查点一同保存。
@@ -231,6 +284,7 @@ class ReturnTCN(nn.Module):  # 定义用于预测单一收益率的 TCN。
             window_clock_mode=gate_mode,  # 恢复卷积分支的时钟模式。
             hidden_channels=config.get("hidden_channels", _DEFAULT_HIDDEN_CHANNELS),  # 旧十六宽度门控也可严格加载。
         )  # 完成模型结构重建。
+        _restore_target(model, config)  # 分清新模型、旧配对研究和早期五分钟模型。
         model.load_state_dict(state, strict=True)  # 核对所有权重和持久化缓冲区。
         return model  # 返回可用于进一步训练或预测的模型。
 

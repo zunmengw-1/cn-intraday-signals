@@ -5,6 +5,7 @@
     python scripts/train_tcn.py --smoke --output "$trial_dir/run"
 默认读取共享 Qlib 行情、训练缓存和 data/training_metadata/metadata.json。
 成功时输出目录包含 model.pt 和 report.json，报告含分段训练与固定样本验证损失。
+目标是下一根分钟线自身的对数收益，训练、验证与预测采用该目标自然有效的标签。
 --pilot 训练 5,000 批，并为固定的 6 个验证交易日导出逐股逐分钟预测。
 全量训练每 1,000 批记录训练损失，每 10,000 批验证固定交易日，轮末再作完整验证。
 省略 --smoke 和 --pilot 时训练全量一轮。
@@ -18,6 +19,7 @@ import argparse  # 解析训练数据、设备和输出路径。
 import json  # 读取数据来源并保存实验报告。
 import sys  # 支持直接执行脚本时定位源码包。
 from hashlib import file_digest  # 对元数据与缓存索引做流式 SHA-256 校验。
+from itertools import chain  # 保留读取元数据时已取出的首个预测日。
 from math import isfinite  # 检查验证损失可用于比较。
 from pathlib import Path  # 定位 Qlib、缓存和运行产物。
 from time import perf_counter  # 分别记录训练和验证耗时。
@@ -26,7 +28,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]  # 定位 TCN 策略目录。
 SEED = 20261126  # 固定模型初始化和训练索引打乱种子。
 SCALE_SEED = 20261127  # 独立固定训练标签尺度的抽样种子。
 SCALE_STOCK_DAYS = 12_288  # 从训练缓存均匀抽出这些股票日估计分钟标准差。
-RETURN_SCALE = 0.0030267951862079545  # 保存基于训练标签的全局标准差作为验证单位及备用尺度。
 LEARNING_RATE = 0.001  # 使用确认的固定学习率。
 WEIGHT_DECAY = 0.0001  # 使用确认的 AdamW 权重衰减。
 SMOKE_BATCHES = 100  # 短试跑更新的训练批次数。
@@ -114,13 +115,25 @@ def _export_predictions(path, daily_forecasts, *, scale, return_label):  # 逐�
     import pyarrow.compute as pc  # 将北京时间墙上时钟标注为有时区的时间戳。
     import pyarrow.parquet as pq  # 按交易日追加行组，限制内存使用量。
 
+    from src.models.tcn import (  # 使用与新模型、重载及监控一致的目标字段。
+        TARGET_METADATA_KEYS,  # 一同导出目标、入退出时间及标签筛选口径。
+    )  # 完成目标字段导入。
+
+    forecasts = iter(daily_forecasts)  # 每次只保留一个交易日的预测和标签。
+    first = next(forecasts, None)  # 先取模型实际交付的目标口径，再创建文件的元数据。
+    if first is None:  # 没有交易日时无法确认将导出的标签。
+        raise ValueError("导出预测至少需要一个有目标信息的交易日")  # 拒绝生成身份不明的预测文件。
+    target = {key: first[key] for key in TARGET_METADATA_KEYS}  # 从真实推理结果读取完整的目标定义和掩码来源。
+    if target["return_label"] != return_label:  # 调用者声明的目标应与推理时的原生目标一致。
+        raise ValueError("导出目标 return_label 与模型预测目标不一致")  # 拒绝把不同期限的结果混在一起。
+    export_meta = {**target, "return_unit": "log_return", "return_scale": scale}  # 写入预测单位和零预测对照的训练尺度。
     schema = pa.schema([  # 固定预测文件的字段名、类型和单位。
         ("code", pa.string()),  # 当日按项目口径统一后的股票代码。
         ("t", pa.timestamp("ms", tz="Asia/Shanghai")),  # 出分使用的北京时间分钟。
         ("prediction", pa.float64()),  # 还原到原始单位的预测对数收益。
         ("label", pa.float64()),  # 可用时写实际对数收益，否则写空值。
         ("label_valid", pa.bool_()),  # 标明该候选能否参与事后绩效评估。
-    ], metadata={"return_label": return_label, "return_unit": "log_return"})  # 随文件保存标签与单位口径。
+    ], metadata={key: str(value) for key, value in export_meta.items()})  # 用 Parquet 支持的字符串记录目标、单位与尺度。
     pending = path.with_suffix(".parquet.tmp")  # 预测完全写出前使用临时文件。
     periods = ("morning", "afternoon")  # 按两个竞价时段统计误差和分母。
     counts = dict.fromkeys(periods, 0)  # 累计每个时段的有效标签条数。
@@ -129,8 +142,12 @@ def _export_predictions(path, daily_forecasts, *, scale, return_label):  # 逐�
     rows = 0  # 记录所有能输出预测的候选数量。
     zero_huber_total = 0.0  # 累计零收益基线的验证 Huber。
 
+    days = chain((first,), forecasts)  # 将取过元数据的首日放回只遍历一次的迭代器。
+    del first  # 交还首日数据后让迭代器及时释放其内存。
     with pq.ParquetWriter(pending, schema) as writer:  # 当天处理结束后释放当日的预测数组。
-        for day in daily_forecasts:  # 每次接收一个交易日的预测和回看标签。
+        for day in days:  # 顺序写入首日以及后续交易日。
+            if any(day[key] != value for key, value in target.items()):  # 所有日期的模型目标和评价掩码必须相同。
+                raise ValueError("导出日期之间的预测目标或标签口径不一致")  # 停止发布混合口径的文件。
             valid = day["label_valid"]  # 标签掩码独立于是否能生成预测。
             labels = day["label"][valid]  # 误差评价只使用有标签的候选。
             prediction = day["prediction"]  # 每个候选的物理收益率预测。
@@ -154,6 +171,7 @@ def _export_predictions(path, daily_forecasts, *, scale, return_label):  # 逐�
     pending.replace(path)  # Parquet 关闭并完成文件末尾后再发布。
     valid_rows = sum(counts.values())  # 各时段有效标签计数之和即全部可评价预测。
     return {  # 将导出结果及分时段误差交给训练报告。
+        **export_meta,  # 导出摘要与 Parquet 中的原生目标及评价尺度保持一致。
         "file": path.name,  # 保存相对报告所在目录的文件名。
         "rows": rows,  # 记录带预测的候选总数。
         "labels_available": valid_rows,  # 记录实际收益可用的行数。
@@ -167,6 +185,37 @@ def _export_predictions(path, daily_forecasts, *, scale, return_label):  # 逐�
             for period, count in counts.items()  # 按各时段样本数计算平均误差。
         },  # 完成时段统计。
     }  # 返回可序列化的预测文件信息。
+
+
+def _verify_checkpoint(path, model):  # 校验保存后恢复的原生目标、固定表及训练参数。
+    """path 是刚发布的检查点，model 是保存前的模型；发现状态差异时抛出异常。"""
+    import torch  # 以受限模式读取模型并比较浮点缓冲区。
+
+    from src.models.tcn import (  # 与正式推理共用模型恢复及目标元数据接口。
+        ReturnTCN,  # 严格重载实际的网络和固定表。
+        target_metadata,  # 取得收益目标和候选范围。
+    )  # 完成恢复接口导入。
+
+    saved = torch.load(path, map_location="cpu", weights_only=True)  # 核对磁盘上的状态可受限读取。
+    restored = ReturnTCN.from_checkpoint(saved)  # 与独立预测共用严格的模型及输入表重载逻辑。
+    if target_metadata(restored) != target_metadata(model):  # 目标定义和候选边界也必须能从检查点恢复。
+        raise ValueError("重载模型的预测目标与训练配置不一致")  # 拒绝把不同期限的状态用于推理。
+    for name, value in restored.state_dict().items():  # 验证每个重载张量与训练状态完全一致。
+        torch.testing.assert_close(value, model.state_dict()[name].detach().cpu(), rtol=0, atol=0)  # 对比保存前后的实际数值。
+
+
+def _validation_dates(library, split_for):  # 从行情日历提取当前研究切分下的验证交易日。
+    """library 为已加载的行情读取器，split_for 为日期切分函数，返回升序验证日列表。"""
+    dates = []  # 收集行情库中属于正式验证集的交易日。
+    for day in sorted(library.dates):  # 按日期先后遍历全部 Qlib 交易日。
+        try:  # 允许行情库包含当前研究切分之外的历史或未来日期。
+            if split_for(day) == "validation":  # 按正式切分筛选验证期交易日。
+                dates.append(day)  # 纳入本次样本外验证范围。
+        except ValueError:  # 跳过不属于当前研究时间范围的交易日。
+            continue  # 继续检查下一日。
+    if not dates:  # 在拟合尺度或模型之前确认能做样本外验证。
+        raise ValueError("分钟库没有当前研究切分下的验证交易日")  # 明确给出缺少的日期范围。
+    return dates  # 返回按时间排列的验证日期列表。
 
 
 def main():  # 配置并执行一次完整的训练、保存和验证流程。
@@ -188,9 +237,7 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
         PriceScaleAccumulator,  # 使用训练窗口估计价格输入尺度。
     )
     from src.features.samples import (  # 取得正式特征顺序及日期切分。
-        ENTRY_OFFSET,  # 出分后的入场分钟偏移。
         FEATURES,  # 六列基础量价特征。
-        HORIZON,  # 出场相对预测时点的分钟偏移。
         RETURN_LABEL,  # 记录本次训练的收益率标签定义。
         TIME_FEATURES,  # 两列日内时段特征。
         split_for,  # 判断给定交易日所属的集合。
@@ -201,9 +248,12 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
     )  # 完成验证与导出接口导入。
     from src.models.fit import fit_epoch  # 使用 PyTorch Huber 和优化器执行训练循环。
     from src.models.minute_scale import (  # 使用训练集分分钟尺度。
-        estimate_minute_scales,  # 仅用正式训练标签拟合各预测分钟的尺度。
+        fit_label_scales,  # 从同一批自然有效的训练标签同时拟合全局和分时标准差。
     )  # 完成尺度估计接口导入。
-    from src.models.tcn import ReturnTCN  # 实例化与本次特征通道数匹配的共享 TCN。
+    from src.models.tcn import (  # 构建共享 TCN 并记录模型实际使用的目标参数。
+        ReturnTCN,  # 构建与本次特征和架构匹配的卷积网络。
+        target_metadata,  # 提取模型的原生目标、候选范围和掩码口径。
+    )  # 完成模型接口导入。
     from src.models.training_data import (  # 复用与 TCN 输入布局匹配的加载器。
         make_training_loader,  # 通过正式 DataLoader 读取批次。
     )  # 完成训练加载器导入。
@@ -222,9 +272,7 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
     args.metadata = args.metadata.resolve()  # 保证来源引用和报告都使用绝对路径。
     spec = json.loads(args.metadata.read_text(encoding="utf-8"))  # 读取正式元数据清单。
     library = MinuteLibrary(args.qlib, stock_day_cache=args.cache)  # 校验并加载训练股票日缓存。
-    dates = sorted(day for day in library.dates if day.startswith("2025") and split_for(day) == "validation")  # 按正式切分选取验证日。
-    if not dates:  # 在拟合尺度或模型之前确认能做样本外验证。
-        raise ValueError("分钟库没有 2025 年上半年的验证交易日")  # 明确给出缺少的日期范围。
+    dates = _validation_dates(library, split_for)  # 按正式切分选取验证期交易日。
     monitor_indices = np.linspace(0, len(dates) - 1, min(6, len(dates)), dtype=int)  # 按日历等距选取固定验证日。
     monitor_dates = dates[:2] if args.smoke else [dates[index] for index in monitor_indices]  # 短试跑单独使用前两个验证日。
     validation_dates = monitor_dates if args.smoke or args.pilot else dates  # 对整轮训练另作完整验证。
@@ -241,9 +289,9 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
     price_accumulator = PriceScaleAccumulator(center_positions=args.center_positions) if fit_inputs else None  # 默认先按位置去均值再重估倍率。
     print("开始估计训练标签与输入尺度", flush=True)  # 区分前置尺度估计与模型训练耗时。
     with Metadata(spec, args.metadata.parent) as scale_metadata:  # 尺度估计沿用训练标签所需的交易元数据。
-        minute_scales, scale_stats = estimate_minute_scales(  # 仅从训练缓存均匀抽取股票日。
+        return_scale, minute_scales, scale_stats = fit_label_scales(  # 仅从训练缓存均匀抽取股票日，按真实目标拟合两种尺度。
             library, scale_metadata, sources["cached_stock_days"],  # 使用和正式训练一致的数据与候选规则。
-            seed=SCALE_SEED, sample_size=SCALE_STOCK_DAYS, fallback_scale=RETURN_SCALE,  # 固定抽样并配置未观测分钟的备用值。
+            seed=SCALE_SEED, sample_size=SCALE_STOCK_DAYS,  # 固定抽样；无可用分时尺度时回退到此次拟合的全局值。
             price_accumulator=price_accumulator,  # 与标签尺度共用同一遍训练样本读取。
         )  # 返回尺度表及样本数、均值和标准差。
     print(f"已估计 {len(scale_stats)} 个分钟的标签尺度 · {sum(row['samples'] for row in scale_stats):,} 条训练标签", flush=True)  # 确认尺度估计的实际覆盖。
@@ -252,7 +300,7 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
     if minute_price_multipliers is not None:  # 记录训练真正采用的分时或全天倍率范围。
         print(f"价格输入倍率 {args.price_scale} · {minute_price_multipliers.min():.4f}–{minute_price_multipliers.max():.4f}", flush=True)  # 此时缓冲区仍在 CPU。
     model = ReturnTCN(  # 保存输入倍率及按分钟还原收益率的尺度。
-        return_scale=RETURN_SCALE, input_channels=input_channels, minute_return_scales=torch.from_numpy(minute_scales),  # 配置卷积通道及收益率尺度。
+        return_scale=return_scale, input_channels=input_channels, minute_return_scales=torch.from_numpy(minute_scales),  # 配置卷积通道及收益率尺度。
         time_at_head=time_at_head, window_clock_mode=window_clock_mode,  # 采用已选的单一时钟接入位置。
         hidden_channels=args.hidden_channels,  # 所有卷积阶段采用相同宽度。
         minute_price_multipliers=minute_price_multipliers,  # 训练与推理使用固定输入倍率。
@@ -263,10 +311,10 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
     config = {  # 记录影响训练结果的设置。
         "mode": "smoke" if args.smoke else "pilot" if args.pilot else "full_epoch",  # 区分短试跑、固定验证日预测和全量一轮。
         "seed": SEED,  # 记录模型初始化和训练打乱的随机种子。
-        "return_label": RETURN_LABEL,  # 区分下一分钟开盘入场标签与历史报告中的收盘起算标签。
-        "entry_offset_minutes": ENTRY_OFFSET,  # 记录入场分钟相对预测分钟的偏移。
-        "exit_offset_minutes": HORIZON,  # 记录退出分钟相对预测分钟的偏移。
-        "return_scale": RETURN_SCALE,  # 记录用于验证 Huber 和备用尺度的训练集总体标准差。
+        **target_metadata(model),  # 记录模型实际目标、入退出偏移、候选边界及训练和验证掩码。
+        "return_scale": return_scale,  # 作为验证 Huber 单位和未观测分钟备用值的全局标准差。
+        "return_scale_source": "pooled_valid_training_labels_from_minute_scale_sample_ddof_0",  # 全局值按训练抽样每个有效标签等权估计。
+        "return_scale_samples": sum(row["samples"] for row in scale_stats),  # 便于用下方的逐分钟均值和标准差复核全局尺度。
         "label_scale_mode": "prediction_minute",  # 按北京时间的出分分钟除以标准差，均值不扣除。
         "label_scale_seed": SCALE_SEED,  # 记录与训练打乱独立的股票日抽样种子。
         "label_scale_stock_days": min(SCALE_STOCK_DAYS, sources["cached_stock_days"]),  # 记录实际用于估计标准差的训练股票日数。
@@ -325,6 +373,7 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
             max_batches=batch_limit,  # 只在短程运行时截断一轮。
             report_every=loss_interval, on_report=monitor,  # 记录训练分段损失，并按检查间隔验证。
         )  # 返回训练总量与分段记录。
+        training.update(target_metadata(model))  # 将优化的收益目标和有效掩码与训练损失放在一起。
         training["candidates_prepared"] = counts.candidates  # 预先组装的候选数可能包含试跑末组尚未消费的样本。
         training["labels_available_prepared"] = counts.labels_available  # 单列已生成的有效标签数，消费数由 fit_epoch 记录。
         print(json.dumps(training, ensure_ascii=False), flush=True)  # 在验证开始前报告训练进度与结果。
@@ -339,11 +388,7 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
             "training": training,  # 保存训练轮次的候选数、损失与耗时。
         }, pending)  # 将完整检查点写入临时文件。
         pending.replace(checkpoint_path)  # 一次性发布检查点。
-        saved = torch.load(checkpoint_path, map_location="cpu", weights_only=True)  # 立即检查保存的状态可以用限制模式读取。
-        restored = ReturnTCN.from_checkpoint(saved)  # 和独立预测共享严格的模型及输入表重载逻辑。
-        for name, value in restored.state_dict().items():  # 验证每个重载的张量都与实际训练状态一致。
-            torch.testing.assert_close(value, model.state_dict()[name].detach().cpu(), rtol=0, atol=0)  # 对比保存前后的张量值。
-        del saved, restored  # 验证完成后释放检查点副本。
+        _verify_checkpoint(checkpoint_path, model)  # 验证严格重载能恢复原生目标、模型和预处理张量。
 
         if monitoring_checks[-1]["batch"] != training["batches"]:  # 如果轮末不在整数检查间隔上，补记最终模型的固定样本损失。
             monitor(training["batches"], force=True)  # 让最终模型损失也进入同一条曲线。
@@ -366,7 +411,7 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
                 for day in validation_dates  # 使用固定日期的全部合格候选。
             )  # 延迟读取后续交易日，控制内存用量。
             prediction_report = _export_predictions(  # 按日流式输出原始对数收益率。
-                args.output / "predictions.parquet", daily_forecasts, scale=RETURN_SCALE, return_label=RETURN_LABEL,  # 保存并对照同量纲的零收益基线。
+                args.output / "predictions.parquet", daily_forecasts, scale=return_scale, return_label=RETURN_LABEL,  # 保存并对照同量纲的零收益基线。
             )  # 生成覆盖率及分时段误差报告。
             if (prediction_report["rows"], prediction_report["labels_available"]) != (validation["candidates"], validation["labels_available"]):  # 核对导出行与验证分母完全对齐。
                 raise ValueError("导出预测的候选或标签数量与验证不一致")  # 拒绝报告口径不一致的结果。
@@ -380,6 +425,7 @@ def main():  # 配置并执行一次完整的训练、保存和验证流程。
         "label_scale_statistics": scale_stats,  # 记录各预测分钟的训练标签数、均值及原始收益率标准差。
         "price_input_scale_statistics": [] if price_estimate is None else price_estimate.statistics,  # 留下估计分时输入倍率所用的通道尺度。
         "loss_monitoring": {  # 记录用来判断损失走势的固定样本。
+            **target_metadata(model),  # 固定样本监控与该模型的原生目标绑定。
             "dates": monitor_dates,  # 固定监测日期，逐次一致。
             "max_stock_days_per_date": validation_limit,  # 固定监测股票范围。
             "checks": monitoring_checks,  # 保留初始、训练中和轮末的检查点结果。

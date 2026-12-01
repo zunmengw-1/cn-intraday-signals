@@ -81,7 +81,7 @@ def test_session_keeps_first_applicable_reason(conditions, expected):  # 确认�
     minutes = samples.SESSIONS["morning"]  # 选用上午连续竞价的时钟序列。
     bars = np.tile([10.0, 10.0, 10.0, 10.0, 100.0, 1000.0, 1.0], (len(minutes), 1))  # 构造全部合法且可归一化的行情。
     t = samples.WINDOW - 1  # 选取第一个完整输入窗口的结束位置（10:00）。
-    target = t + samples.HORIZON  # 定位 5 分钟后的标签时点。
+    target = t + samples.HORIZON  # 定位下一分钟的标签端点。
     halts = []  # 收集本组条件需要的已知停复牌区间。
     if "input_halt" in conditions:  # 根据测试条件在历史输入中插入停牌。
         halts.append(((minutes[t] - 10) * 60, (minutes[t] - 9) * 60))  # 将区间完全放在预测之前。
@@ -98,7 +98,7 @@ def test_session_keeps_first_applicable_reason(conditions, expected):  # 确认�
     if "future_missing" in conditions:  # 根据测试条件令目标端无法获得收盘价。
         bars[target, samples.CLOSE] = np.nan  # 只改未来标签相关字段。
     if "future_halt" in conditions:  # 根据测试条件在预测后、目标前插入停牌。
-        halts.append(((minutes[t] + 1) * 60, (minutes[t] + 2) * 60))  # 该区间不会与历史窗口重合。
+        halts.append((minutes[t] * 60 + 10, minutes[t] * 60 + 20))  # 该区间不会与历史窗口重合。
     bounds = samples.limit_cents(Decimal("10.00"))  # 获取研究口径的预测端限价。
     session = samples.sample_session(  # 生成连续竞价时段的候选数组和逐分钟原因。
         bars, minutes, bounds, halts,  # 传入全部合成行情和同一时段的业务条件。

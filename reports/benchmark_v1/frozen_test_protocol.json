@@ -1,0 +1,51 @@
+{
+  "eval_scale": 0.00163853,
+  "optimal_window": "W_3Y",
+  "full_epoch_steps": 12000,
+  "baselines_slopes": "outputs/benchmark_v1/exp1/baselines_slopes.npz",
+  "baselines_sha256": "b136fc7930ad21735e4c750666ca4bfb5be9b81b1e4f0dc8397b1fea792f808a",
+  "models": [
+    {
+      "name": "ref__tcn16_raw6",
+      "kind": "neural",
+      "feature_set": "raw6",
+      "checkpoint": "outputs/benchmark_v1/exp1/ckpt/tcn16__raw6__s202601.pt",
+      "checkpoint_sha256": "ba40f9f7ef8bfa945b7e90d165c4726d5c2f622be8d6007cad7edde89a6956b2",
+      "scales": "outputs/benchmark_v1/scales/train_3y_scales.npz",
+      "scales_sha256": "19a9ef07be73c7c171e3a41717ae3d43ed2b318b2318f757983449ef68d4a891"
+    },
+    {
+      "name": "exp1__lgbm_derived10_v2",
+      "kind": "lgbm",
+      "bundle_dir": "outputs/benchmark_v1/exp1/lgbm/lgbm__derived10_v2__s202601",
+      "model_sha256": "3a0f1d6ef5117a079880f4f5a4408ec9712348a18b8ef8effda1e6dd2c2e32b9"
+    },
+    {
+      "name": "exp1__tcn32_derived10_v2",
+      "kind": "neural",
+      "feature_set": "derived10_v2",
+      "checkpoint": "outputs/benchmark_v1/exp1/ckpt/tcn32__derived10_v2__s202601.pt",
+      "checkpoint_sha256": "d0bb287e05605b350c33c5e909929105bf77a78ecf7893c49f2bfcae60c0f4ed",
+      "scales": "outputs/benchmark_v1/scales/train_3y_scales.npz",
+      "scales_sha256": "19a9ef07be73c7c171e3a41717ae3d43ed2b318b2318f757983449ef68d4a891"
+    },
+    {
+      "name": "exp1__gru48_derived10_v2",
+      "kind": "neural",
+      "feature_set": "derived10_v2",
+      "checkpoint": "outputs/benchmark_v1/exp1/ckpt/gru48__derived10_v2__s202601.pt",
+      "checkpoint_sha256": "fb3a5767c64954da03da5bc15cecd2c4e699d64394f90a1eb207f737d9760b0e",
+      "scales": "outputs/benchmark_v1/scales/train_3y_scales.npz",
+      "scales_sha256": "19a9ef07be73c7c171e3a41717ae3d43ed2b318b2318f757983449ef68d4a891"
+    },
+    {
+      "name": "exp1__res_mlp_derived10_v2",
+      "kind": "neural",
+      "feature_set": "derived10_v2",
+      "checkpoint": "outputs/benchmark_v1/exp1/ckpt/res_mlp__derived10_v2__s202601.pt",
+      "checkpoint_sha256": "5e7f6d34442c61bbe170983dd9c25736dd5b89da5d9e0783bec2248c3c6d614e",
+      "scales": "outputs/benchmark_v1/scales/train_3y_scales.npz",
+      "scales_sha256": "19a9ef07be73c7c171e3a41717ae3d43ed2b318b2318f757983449ef68d4a891"
+    }
+  ]
+}

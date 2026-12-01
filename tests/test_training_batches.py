@@ -19,11 +19,11 @@ from src.features.samples import (  # 导入量价列索引及连续竞价分钟
 )  # 完成样本字段与时间网格导入。
 
 TRAIN_DAYS = [("SH600001", "2024-01-02"), ("SZ000001", "2024-01-03")]  # 定义两个彼此独立的训练股票日。
-HELD_OUT_DAYS = [("SH600001", "2025-01-02"), ("SH600001", "2025-07-01")]  # 定义用于确认不会混入训练的验证和测试股票日。
+HELD_OUT_DAYS = [("SH600001", "2026-01-05"), ("SH600001", "2026-07-01")]  # 定义用于确认不会混入训练的验证和测试股票日。
 
 
 @pytest.fixture  # 为每项测试提供新建的行情接口、状态接口和读取记录。
-def training_fixture():  # 创建零成交分钟影响两个事后标签的合成股票日数据。
+def training_fixture():  # 创建零成交分钟同时影响预测资格和前一条标签的合成股票日数据。
     """无需外部输入，返回行情接口、状态接口与已读取股票日的列表。
 
     行情接口收到未配置的股票日时抛出断言异常，便于发现越界读取。
@@ -40,7 +40,7 @@ def training_fixture():  # 创建零成交分钟影响两个事后标签的合�
         reads.append((code, day))  # 记录股票日，供训练集隔离的测试比对。
         rows = np.tile([10.0, 10.0, 10.0, 10.0, 100.0, 1000.0, 1.0], (len(minutes), 1))  # 生成价格稳定且有成交的分钟线。
         if (code, day) == TRAIN_DAYS[0]:  # 在第一个训练股票日的 10:05 制造一个零成交缺口。
-            rows[34, [VOLUME, AMOUNT]] = 0.0  # 该分钟不能作预测端，也使 10:00 的退出和 10:04 的买入标签无效。
+            rows[34, [VOLUME, AMOUNT]] = 0.0  # 该分钟不能作预测端，也使 10:04 的下一分钟标签无效。
         return rows  # 返回所需分钟的行情数组。
 
     library = SimpleNamespace(  # 构造读取器访问的最小行情库接口。
@@ -81,14 +81,14 @@ def test_training_counts_keep_missing_labels_out_of_batches(training_fixture):  
         counts=counts,  # 接收有效与无效标签的计数。
     ))  # 完整读取迭代器后检查计数。
     assert sorted(reads) == sorted(TRAIN_DAYS)  # 确认验证和测试股票日没有被读取。
-    assert counts.candidates == 337  # 两天共 338 个时间候选，零成交预测时点排除一个。
-    assert counts.labels_available == 335  # 两个事后端点各有一个候选遇到零成交，分母仍包括这两条候选。
-    assert [len(batch.y) for batch in result] == [64, 64, 64, 64, 64, 15]  # 验证最后一批的十五条训练样本未遗漏。
+    assert counts.candidates == 353  # 两天共 354 个时间候选，零成交预测时点排除一个。
+    assert counts.labels_available == 352  # 相同分钟的买入和退出共使一个候选无有效标签。
+    assert [len(batch.y) for batch in result] == [64, 64, 64, 64, 64, 32]  # 验证最后一批的三十二条训练样本未遗漏。
     assert all(batch.x.shape == (len(batch.y), 30, 6) for batch in result)  # 确认 30 根分钟线和六个特征完整入批。
     assert all(np.all(batch.y == 0.0) for batch in result)  # 有效标签在价格不变时应为零，不得包含无效值。
     keys = {(code, str(timestamp)) for batch in result for code, timestamp in zip(batch.code, batch.t)}  # 收集所有已送入训练的样本主键。
     assert len(keys) == counts.labels_available  # 同一股票同一时点最多训练一次。
-    assert ("SH600001", "2024-01-02T10:00") not in keys  # 退出分钟无成交，候选不参与训练。
+    assert ("SH600001", "2024-01-02T10:00") in keys  # 第五分钟无成交不影响下一分钟已兑现的标签。
     assert ("SH600001", "2024-01-02T10:04") not in keys  # 买入分钟无成交，候选不参与训练。
     assert ("SH600001", "2024-01-02T10:05") not in keys  # 预测时点无成交，因此不形成候选。
     assert ("SH600001", "2024-01-02T10:01") in keys  # 相邻时间的有效候选仍可进入训练。
@@ -108,7 +108,7 @@ def test_training_defaults_to_2048_samples_and_keeps_tail(training_fixture, monk
     iterator = batches.iter_training_batches(  # 沿用默认批大小和默认股票日组大小。
         library, metadata, requests, rng=np.random.default_rng(7),  # 固定打乱用的随机数种子。
     )  # 由正式取批入口生产首批与尾批。
-    assert [len(batch.y) for batch in iterator] == [2_048, 149]  # 13 × 169 条样本分成 2,048 条和 149 条。
+    assert [len(batch.y) for batch in iterator] == [2_048, 253]  # 13 × 177 条样本分成 2,048 条和 253 条。
 
 
 def test_training_shuffle_is_reproducible_by_group(training_fixture):  # 验证股票日和组内样本分别打乱且可以复现。
@@ -235,11 +235,11 @@ def test_pytorch_loader_matches_two_training_epochs(training_fixture):  # 核对
             np.testing.assert_array_equal(actual.code, raw.code)  # 股票代码保持原顺序。
             np.testing.assert_array_equal(actual.t, raw.t)  # 预测分钟保持原精度与顺序。
             seen.append((len(actual.y), tuple(zip(actual.code, actual.t))))  # 记录批次和键，供跨轮比较。
-        assert sorted(size for size, _ in seen) == [38, 41, 128, 128]  # 两个股票日的尾批分别为三十八条和四十一条。
+        assert sorted(size for size, _ in seen) == [47, 49, 128, 128]  # 两个股票日的尾批分别为四十七条和四十九条。
         assert loader_counts == source_counts  # 标签覆盖分母和分子与原接口一致。
         orders.append(seen)  # 保存完整的一轮供第二轮对照。
     assert orders[0] != orders[1]  # 同一数据加载器的下一轮继续打乱。
-    assert loader_counts.labels_available == 670  # 两轮都交付了各自全部的三百三十五条有效样本。
+    assert loader_counts.labels_available == 704  # 两轮都交付了各自全部的三百五十二条有效样本。
     assert torch.equal(torch_rng, torch.random.get_rng_state())  # DataLoader 的迭代不消耗模型全局随机状态。
 
 

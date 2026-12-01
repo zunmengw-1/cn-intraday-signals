@@ -66,15 +66,18 @@ class MinuteLibrary:
     """为调用方提供股票覆盖判断和按时段读取分钟行情的接口。"""
 
     # 从行情库建立日历索引与证券覆盖范围。
-    def __init__(self, provider, *, stock_day_cache=None):  # stock_day_cache 为可选的缓存目录。
+    def __init__(self, provider, *, stock_day_cache=None, verify_cache_source=True):  # 可选跳过原始字段签名校验以支持云端纯缓存模式。
         """读取 Qlib 日历和证券覆盖清单，初始化查询所需的索引。
 
         provider 为 Qlib 行情库根目录 Path。stock_day_cache 为可选缓存目录 Path。
+        verify_cache_source 为 True 时校验原始 Qlib 字段文件签名；显式传 False 时允许在无
+        features/ 二进制目录的云端环境中直接读取已验证缓存，但在缓存未命中且缺少原始目录时拒绝静默返回 NaN。
         初始化不返回值。缓存来源不符、日历重复或乱序、
         证券重复或清单格式无效时抛出 ValueError，文件读取失败时抛出 OSError。
         """
         # 保存行情库根目录供后续定位分钟字段文件。
         self.provider = provider
+        self._verify_cache_source = verify_cache_source  # 记录是否处于允许省略原始字段目录的纯缓存模式。
         # 从日历文件逐行读取全库分钟时间戳。
         calendar = (provider / "calendars/1min.txt").read_text().splitlines()
         # 确认时间戳严格递增，避免同一时刻映射到多个位置。
@@ -99,7 +102,7 @@ class MinuteLibrary:
             # 登记证券的两端时间戳，保留原始分钟精度。
             self.spans[code] = (first, last)
         self._stock_day_cache = (
-            StockDayCache(stock_day_cache, provider, FIELDS)  # 校验后加载指定的索引和行情映射。
+            StockDayCache(stock_day_cache, provider, FIELDS, verify_source=verify_cache_source)  # 校验后加载指定的索引和行情映射。
             if stock_day_cache is not None else None  # 省略参数时沿用原始 Qlib 读取。
         )  # 保存会在日内行情读取前查询的缓存。
 
@@ -156,6 +159,8 @@ class MinuteLibrary:
             cached = self._stock_day_cache.read(code, day, minutes)  # 读取与请求分钟表一致的缓存块。
             if cached is not None:  # 判断该股票日是否包含在已建缓存中。
                 return cached  # 保持原读取器的浮点精度和缺失分钟表示。
+            if not self._verify_cache_source and not (self.provider / "features").is_dir():  # 云端纯缓存模式下禁止缺失回退成全 NaN。
+                raise FileNotFoundError(f"Cache miss for {code} {day} without raw Qlib features directory")  # 立刻暴露遗漏的股票日。
         # 将证券覆盖范围转换成全库日历位置。
         first_index, last_index = self.positions[first], self.positions[last]
         positions = self._positions_for_minutes(day, minutes)  # 复用股票之间相同的分钟索引。

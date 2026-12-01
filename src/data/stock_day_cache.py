@@ -50,10 +50,11 @@ def _source_signature(provider, codes, fields):  # 为缓存记录依赖的行�
 class StockDayCache:  # 按固定分钟表读取磁盘中已对齐的原始行情。
     """加载只读股票日索引和数据映射，校验文件形状与 Qlib 来源版本。"""
 
-    def __init__(self, directory: Path, provider: Path, fields):  # 核对缓存与当前读取器的兼容性。
+    def __init__(self, directory: Path, provider: Path, fields, *, verify_source: bool = True):  # 核对缓存与当前读取器的兼容性。
         """directory 为缓存目录，provider 为原始 Qlib 根目录，fields 为有序字段名。
 
-        缓存结构、字段或来源状态变化时报 ValueError。文件访问错误向调用方传递。
+        verify_source 为 True 时校验原始 Qlib 字段文件签名；显式传 False 时仅校验缓存自身完整性，
+        适用于云端无原始 39 GB Qlib 字段目录的只读缓存部署。缓存结构、字段或来源状态变化时报 ValueError。
         """
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))  # 读取构建时保存的参数。
         if manifest["version"] != _CACHE_VERSION or manifest["fields"] != list(fields):  # 验证当前程序认识该版本和字段。
@@ -68,7 +69,10 @@ class StockDayCache:  # 按固定分钟表读取磁盘中已对齐的原始行�
             raise ValueError("Invalid stock-day cache bars")  # 拒绝不完整或不兼容的行情块。
         if np.any(self._keys[1:] <= self._keys[:-1]):  # 二分查找要求索引严格递增。
             raise ValueError("Stock-day cache index must be unique and sorted")  # 拒绝重复或乱序的键。
-        if _source_signature(provider, manifest["codes"], fields) != manifest["source_signature"]:  # 检查来源仍与构建时相符。
+        signature = manifest.get("source_signature")  # 读取清单中记录的来源签名。
+        if not isinstance(signature, str) or len(signature) != 64:  # 任何模式下均核对签名字段格式完整。
+            raise ValueError("Invalid stock-day cache source_signature")  # 拒绝缺少有效签名的损坏清单。
+        if verify_source and _source_signature(provider, manifest["codes"], fields) != signature:  # 默认严格检查原始 Qlib 来源。
             raise ValueError("Qlib source changed since the stock-day cache was built")  # 避免使用过期行情。
 
     def stock_days(self):  # 每次按索引顺序遍历缓存包含的股票日。

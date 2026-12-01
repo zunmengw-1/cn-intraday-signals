@@ -6,7 +6,7 @@
 
 from collections.abc import Iterator  # 声明缓存股票日抽样的惰性迭代接口。
 from itertools import islice  # 按随机索引从缓存中读取指定股票日。
-from math import isfinite  # 检查备用收益率尺度的数值有效性。
+from math import fsum, isfinite, sqrt  # 按样本数合并分钟统计，核对收益率尺度。
 
 import numpy as np  # 用固定种子抽样并按日内分钟累计标签数量和矩。
 
@@ -40,30 +40,23 @@ def _sample_stock_days(  # 按需读取缓存中的随机股票日。
         previous = int(position)  # 记录当前索引，下一次继续向后读取。
 
 
-def estimate_minute_scales(  # 按预测分钟估计标签的总体标准差。
+def _training_minute_statistics(  # 汇总同一训练抽样中每个预测分钟的有效收益率。
     library: MinuteLibrary,  # 提供分钟行情及训练股票日索引。
     metadata: Metadata,  # 调用方在估计期间保持打开的元数据读取器。
     stock_day_count: int,  # 已核对的缓存索引股票日数。
     *,  # 抽样及备用尺度设置按名称传入。
     seed: int,  # 固定抽样索引和统计读取顺序用的独立随机种子。
     sample_size: int = 12_288,  # 默认不放回均匀抽取的训练股票日数量。
-    fallback_scale: float,  # 未能估计有效标准差时使用的全局原始对数收益率尺度。
     price_accumulator: PriceScaleAccumulator | None = None,  # 选用相同的训练窗口估计价格输入倍率。
-) -> tuple[np.ndarray, list[dict[str, int | float]]]:  # 返回 float32 [1440] 尺度表和按分钟排序的原始统计。
+) -> list[dict[str, int | float]]:  # 交付各预测分钟的有限标签数、均值和总体标准差。
     """仅使用正式训练标签计算总体标准差，分钟为北京时间从午夜起算的整数。
 
-    每个有观测的分钟返回样本数、算术均值和总体标准差。无标签、只有一条标签、
-    全部标签相同或标准差无法用正有限 float32 表示时使用全局尺度。
+    每个有观测的分钟返回样本数、算术均值和总体标准差。
     提供 price_accumulator 时，同步更新训练窗口的一二阶矩供估计价格输入倍率。
-    抽样参数或尺度无效、缓存范围与训练集冲突时抛出 ValueError。
+    抽样参数无效、缓存范围与训练集冲突时抛出 ValueError。
     """
     if stock_day_count <= 0 or sample_size <= 0:  # 至少需要一个可抽样的训练股票日。
         raise ValueError("分钟尺度的缓存股票日数量和抽样数量必须为正")  # 明确指定无效的范围。
-    with np.errstate(over="ignore", under="ignore", invalid="ignore"):  # 单独核对全局尺度转换后的有效性。
-        fallback = np.float32(fallback_scale)  # 以模型实际使用的精度保存备用尺度。
-    if not isfinite(fallback) or fallback <= 0:  # 全局尺度必须能表示成正有限单精度数。
-        raise ValueError("分钟尺度的备用值必须为单精度可表示的正有限数")  # 防止归一化除以无效数值。
-
     rng = np.random.default_rng(seed)  # 使用独立随机状态，避免影响正式训练顺序。
     positions = np.sort(rng.choice(stock_day_count, size=min(sample_size, stock_day_count), replace=False))  # 不放回抽样并按缓存索引排序。
     requests = _sample_stock_days(library, positions)  # 保留惰性读取，只向训练取批交付抽样请求。
@@ -85,13 +78,10 @@ def estimate_minute_scales(  # 按预测分钟估计标签的总体标准差。
     observed = np.flatnonzero(counts)  # 只报告至少有一个有效标签的分钟。
     means = sums[observed] / counts[observed]  # 以每个分钟自身样本数计算算术均值。
     variances = squares[observed] / counts[observed] - np.square(means)  # 根据二阶矩与均值计算总体方差。
-    variances[minima[observed] == maxima[observed]] = 0.0  # 全部标签同值时总体方差为零。
+    constant = minima[observed] == maxima[observed]  # 判断所有观测值完全相等的分钟。
+    means[constant] = minima[observed[constant]]  # 常数样本直接取原值，避免累加误差改变分钟均值。
+    variances[constant] = 0.0  # 全部标签同值时总体方差为零。
     stds = np.sqrt(np.maximum(variances, 0.0))  # 忽略舍入可能引入的微小负方差。
-    with np.errstate(over="ignore", under="ignore", invalid="ignore"):  # 检查标准差转换成模型尺度后的表示。
-        observed_scales = stds.astype(np.float32)  # 将观测标准差转换到实际训练精度。
-    usable = (counts[observed] >= 2) & np.isfinite(observed_scales) & (observed_scales > 0)  # 仅使用可表示的正标准差。
-    scales = np.full(_MINUTES_PER_DAY, fallback, dtype=np.float32)  # 覆盖未观测或样本太少的预测分钟。
-    scales[observed[usable]] = observed_scales[usable]  # 为有有效标准差的分钟写入对应尺度。
     stats = [  # 保存可序列化的原始统计，便于复验训练使用的尺度。
         {  # 一个观测到的预测分钟对应一条统计记录。
             "minute": int(minute),  # 北京时间从午夜起算的分钟数。
@@ -101,4 +91,60 @@ def estimate_minute_scales(  # 按预测分钟估计标签的总体标准差。
         }  # 完成一个预测分钟的统计记录。
         for minute, mean, std in zip(observed, means, stds, strict=True)  # 按分钟升序对应均值与标准差。
     ]  # 完成尺度估计的统计报告。
-    return scales, stats  # 将模型使用的尺度表与原始统计分别交给训练入口。
+    return stats  # 交付同一训练标签的分时统计。
+
+
+def _minute_table(stats, fallback_scale: float) -> np.ndarray:  # 用已估计的分钟标准差和备用全局值构造模型表。
+    """stats 含训练标签的各分钟统计，fallback_scale 供未观察或退化的分钟使用。"""
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):  # 核对实际模型精度下的数值。
+        fallback = np.float32(fallback_scale)  # 模型采用单精度的收益率单位。
+        if not isfinite(fallback) or fallback <= 0:  # 全局尺度必须是正有限值。
+            raise ValueError("分钟尺度的备用值必须为单精度可表示的正有限数")  # 拒绝归一化到无效单位。
+        scales = np.full(_MINUTES_PER_DAY, fallback, dtype=np.float32)  # 为无可用局部标准差的分钟预置全局尺度。
+        for row in stats:  # 逐个处理有真实标签的北京时间分钟。
+            local = np.float32(row["std"])  # 精度与模型的固定尺度表保持一致。
+            if row["samples"] >= 2 and isfinite(local) and local > 0:  # 至少两个样本且总体标准差正有限时才覆盖。
+                scales[int(row["minute"])] = local  # 将局部尺度写入对应分钟。
+    return scales  # 交付可随模型检查点保存的固定分钟表。
+
+
+def fit_label_scales(  # 从同一次训练抽样估计全局评估尺度与各分钟训练尺度。
+    library: MinuteLibrary,  # 提供合格股票日缓存和分钟行情。
+    metadata: Metadata,  # 复用正式训练样本的元数据筛选规则。
+    stock_day_count: int,  # 指定已核对的训练缓存股票日数。
+    *,  # 抽样控制参数使用名称传入。
+    seed: int,  # 独立的训练股票日抽样种子。
+    sample_size: int = 12_288,  # 默认最多抽取 12,288 个训练股票日。
+    price_accumulator: PriceScaleAccumulator | None = None,  # 可在同一批训练窗口上配套拟合输入表。
+) -> tuple[float, np.ndarray, list[dict[str, int | float]]]:  # 依次返回全局标准差、分时表和可复核的统计。
+    """仅使用训练抽样的自然有效标签拟合总体标准差，零方差或无标签时抛出 ValueError。"""
+    stats = _training_minute_statistics(  # 读取当前目标的有效训练标签并按分钟汇总。
+        library, metadata, stock_day_count, seed=seed, sample_size=sample_size, price_accumulator=price_accumulator,  # 使用同一组训练窗口。
+    )  # 全局和局部估计都复用这些标签。
+    count = sum(int(row["samples"]) for row in stats)  # 取得参与估计的所有有效标签数。
+    if count < 2:  # 拒绝空训练集及不能估计正标准差的单一样本。
+        raise ValueError("估计全局尺度至少需要两个有效训练标签")  # 在开始训练前报告样本不足。
+    origin = stats[0]["mean"]  # 用已观察的分钟均值作数值原点，保证相同标签的总方差严格为零。
+    offset = fsum(row["samples"] * (row["mean"] - origin) for row in stats) / count  # 对各分钟均值的偏移按样本数加权。
+    variance = fsum(  # 合并各分钟内方差以及各分钟均值相对总体均值的方差。
+        row["samples"] * (row["std"] ** 2 + ((row["mean"] - origin) - offset) ** 2) for row in stats  # 每条有效收益等权。
+    ) / count  # 总体方差的分母是实际有效条数。
+    scale = float(np.float32(sqrt(variance)))  # 将全局尺度冻结为检查点实际保存的精度。
+    return scale, _minute_table(stats, scale), stats  # 表构造会拒绝非正或非有限的全局尺度。
+
+
+def estimate_minute_scales(  # 为原先显式提供全局备用值的调用方保留接口。
+    library: MinuteLibrary,  # 提供分钟行情和训练股票日索引。
+    metadata: Metadata,  # 提供训练筛选所需的股票日元数据。
+    stock_day_count: int,  # 已校验的训练缓存长度。
+    *,  # 其余参数以名称传入。
+    seed: int,  # 指定抽样和读取顺序。
+    sample_size: int = 12_288,  # 使用原有的抽样规模。
+    fallback_scale: float,  # 显式传入历史模型采用的备用收益率尺度。
+    price_accumulator: PriceScaleAccumulator | None = None,  # 可选用相同训练窗口估计输入变换。
+) -> tuple[np.ndarray, list[dict[str, int | float]]]:  # 保持历史接口的两项返回结果。
+    """依调用方给定的备用值生成分钟尺度表，返回表和对应训练统计。"""
+    stats = _training_minute_statistics(  # 复用新旧训练入口共用的标签计算与统计。
+        library, metadata, stock_day_count, seed=seed, sample_size=sample_size, price_accumulator=price_accumulator,  # 沿用原来的抽样与训练规则。
+    )  # 完成训练有效收益率的分组统计。
+    return _minute_table(stats, fallback_scale), stats  # 按调用方指定的历史单位补齐退化和缺失分钟。

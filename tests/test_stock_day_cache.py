@@ -90,6 +90,23 @@ def test_stock_day_cache_rejects_stale_source(qlib_provider, tmp_path):  # 源�
         minute_reader.MinuteLibrary(qlib_provider, stock_day_cache=output)  # 创建读取器时应识别到过时的源签名。
 
 
+def test_stock_day_cache_cloud_mode_skips_raw_features_and_rejects_miss(qlib_provider, tmp_path):  # 核对云端纯缓存模式。
+    """在删除原始 features 目录后，verify_cache_source=False 应可读取缓存并拒绝静默回退。"""
+    import shutil  # 临时删除原始 Qlib 二进制字段目录以模拟云端精简部署。
+
+    library = minute_reader.MinuteLibrary(qlib_provider)  # 先构建完整缓存。
+    output = tmp_path / "cache"  # 独立缓存目录。
+    expected = library.session_bars(STOCK, FIRST_DAY, TRADING_MINUTES)  # 备份原始行情对照值。
+    build_stock_day_cache(library, [(STOCK, FIRST_DAY)], TRADING_MINUTES, minute_reader.FIELDS, output)  # 构建首日缓存。
+    shutil.rmtree(qlib_provider / "features")  # 模拟云端仅保留日历、证券清单与股票日缓存。
+    with pytest.raises(ValueError):  # 默认模式仍应严格拒绝缺失原始字段目录。
+        minute_reader.MinuteLibrary(qlib_provider, stock_day_cache=output)  # 默认 verify_cache_source=True 必报错。
+    cloud_lib = minute_reader.MinuteLibrary(qlib_provider, stock_day_cache=output, verify_cache_source=False)  # 显式开启云端模式。
+    np.testing.assert_array_equal(cloud_lib.session_bars(STOCK, FIRST_DAY, TRADING_MINUTES).view(np.uint64), expected.view(np.uint64))  # 字节级一致。
+    with pytest.raises(FileNotFoundError):  # 未缓存日期在无原始字段目录时不可静默返回全 NaN。
+        cloud_lib.session_bars(STOCK, SECOND_DAY, TRADING_MINUTES)  # 立即暴露遗漏股票日。
+
+
 def test_stock_day_cache_failure_keeps_output_unpublished(qlib_provider, tmp_path, monkeypatch):  # 中断构建时不留下正式产物。
     """在部分股票日已读取之后注入文件错误，确认缓存尚未发布。"""
     library = minute_reader.MinuteLibrary(qlib_provider)  # 使用实际 Qlib 读取器构建第一天。
@@ -121,3 +138,43 @@ def test_stock_day_cache_refuses_existing_output(qlib_provider, tmp_path):  # �
     with pytest.raises((ValueError, FileExistsError)):  # 要求构建器拒绝发布到已有目录。
         build_stock_day_cache(library, [(STOCK, FIRST_DAY)], TRADING_MINUTES, minute_reader.FIELDS, output)  # 尝试占用现有路径。
     assert original.read_text(encoding="utf-8") == "keep\n"  # 确认原文件内容保持完整。
+
+
+def test_split_for_and_cache_selector_cover_2023_to_2026():  # 核对更新后的三年训练与 2026 验测切分及按集选日。
+    """检查 split_for 边界与缓存筛选器按分集选择股票日的行为。"""
+    from decimal import Decimal  # 构造股票日筛选所需的十进制前收盘价。
+    from types import SimpleNamespace  # 构造轻量行情和元数据接口，隔离真实磁盘数据。
+
+    from scripts.build_stock_day_cache import (  # 调用正式缓存构建脚本的分集筛选函数。
+        _select_requests,  # 按分集和元数据筛选股票日。
+    )  # 完成缓存筛选函数导入。
+    from src.features.samples import split_for  # 导入正式的时间切分规则。
+
+    assert split_for("2023-01-03") == "train"  # 2023 首个交易日属于训练集。
+    assert split_for("2025-12-31") == "train"  # 2025 末个交易日纳入训练集。
+    assert split_for("2026-01-05") == "validation"  # 2026 上半年属于验证集。
+    assert split_for("2026-06-30") == "validation"  # 2026 上半年末日属于验证集。
+    assert split_for("2026-07-01") == "test"  # 2026 下半年首日属于测试集。
+    assert split_for("2026-10-30") == "test"  # 2026 下半年现有末日属于测试集。
+    with pytest.raises(ValueError):  # 超出 2023 至 2026 研究期的日期须显式报错。
+        split_for("2022-12-30")  # 验证早于研究起点的日期被拒绝。
+
+    days = ("2025-12-31", "2026-01-05", "2026-07-01")  # 各放一个训练、验证和测试交易日。
+    library = SimpleNamespace(  # 构造覆盖三天的最小行情接口。
+        dates=set(days),  # 声明三个日历交易日。
+        spans={STOCK: ("2025-12-31 09:30:00", "2026-07-01 15:00:00")},  # 覆盖全部三天。
+        has_coverage=lambda code, day: code == STOCK and day in days,  # 确认每天均有行情。
+    )  # 完成行情接口。
+    daily = SimpleNamespace(  # 构造普通主板可交易日状态。
+        preclose=Decimal("10.00"), st=False, trading=True, ipo=False, delist=False,  # 正常 10% 主板股票日。
+        full_halt=False, intraday_halts=(),  # 当日无停牌事件。
+    )  # 完成日线状态。
+    metadata = SimpleNamespace(  # 构造无代码别名且全为主板的元数据接口。
+        canonical_code=lambda code, day: code,  # 规范代码与输入一致。
+        historical_code=lambda code, day: code,  # 历史代码与输入一致。
+        is_mainboard=lambda code, day: True,  # 视为沪深主板股票。
+        day=lambda code, day: daily,  # 返回正常日线状态。
+    )  # 完成元数据接口。
+    for split, expected_day in zip(("train", "validation", "test"), days):  # 逐个检查三种数据集选择。
+        requests, counts = _select_requests(library, metadata, None, target_split=split)  # 按指定数据集筛选股票日。
+        assert requests == [(STOCK, expected_day)] and counts["eligible"] == 1  # 每个分集仅选出对应日期。

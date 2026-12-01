@@ -47,14 +47,13 @@ def test_session_checks_both_endpoints_and_keeps_candidate_windows(monkeypatch):
     """
     minutes = samples.SESSIONS["morning"]  # 采用上午连续竞价的实际分钟顺序。
     healthy = np.tile([10.0, 10.0, 10.0, 10.0, 100.0, 1000.0, 1.0], (len(minutes), 1))  # 创建输入和目标都正常的基准行情。
-    altered = healthy.copy()  # 将异常修改限制在使基准输入仍可手算的未来分钟。
     t = samples.WINDOW - 1  # 选择第一个历史窗口完整的预测时点。
-    target = t + samples.HORIZON  # 定位该采样的首个目标分钟。
-    altered[target, :4] = 10.2  # 令第一个目标时点有正收益率。
-    altered[target + 1, samples.CLOSE] = np.nan  # 制造只有未来收盘价缺失的目标。
-    altered[target + 1, samples.VOLUME] = -1  # 给同一目标设无效量，检查缺失优先。
-    altered[target + 2, [samples.CLOSE, samples.VOLUME]] = 0  # 目标价无效且零成交时应先记录无效。
-    altered[target + 3, samples.VOLUME] = 0  # 目标价格正常时保留零成交原因。
+    predictions = t + np.array([0, 1, 32, 63])  # 相邻的两个坏端点间留出三十根干净输入。
+    healthy[t + 1, [samples.HIGH, samples.CLOSE]] = 10.2  # 首个标签的开收不同且落在高低价区间内。
+    altered = healthy.copy()  # 为不同预测时点各制造一根未来异常分钟线。
+    altered[predictions[1] + 1, samples.CLOSE] = np.nan  # 退出价缺失，买入端仍有效。
+    altered[predictions[2] + 1, samples.CLOSE] = 0  # 退出价无效，买入端仍有效。
+    altered[predictions[3] + 1, samples.VOLUME] = 0  # 共有的零成交量先记入买入端原因。
     bounds = samples.limit_cents(Decimal("10.00"))  # 计算普通股票预测时点适用的限价。
     expected = samples.sample_session(healthy, minutes, bounds, ())  # 保留未改动未来行情时的对照候选。
     endpoint_check = samples._endpoint_reasons  # 保存原批量检查实现，以便在记录后正常调用。
@@ -80,13 +79,15 @@ def test_session_checks_both_endpoints_and_keeps_candidate_windows(monkeypatch):
     assert actual.positions.dtype == np.dtype(np.intp) and np.all(np.diff(actual.positions) > 0)  # 核对候选行索引的类型和时间顺序。
     assert actual.x.dtype == np.float32 and actual.y.dtype == np.float64  # 核对特征和标签保留各自的数值精度。
     assert actual.label_valid.dtype == np.dtype(bool)  # 标签可用性应使用布尔掩码表示。
-    np.testing.assert_array_equal(actual.positions[:4], np.arange(t, t + 4))  # 目标缺失、无效或零成交均保留原候选。
-    expected_reasons = ("accepted", "missing_target", "invalid_target", "zero_volume_at_target")  # 记录前四条候选的预期标签状态。
-    np.testing.assert_array_equal(actual.reasons[t:t + 4], expected_reasons)  # 按预测分钟核对四种结果。
-    np.testing.assert_array_equal(actual.x[:4], expected.x[:4])  # 未来价格和成交不能改变四个历史输入窗口。
-    np.testing.assert_array_equal(actual.label_valid[:4], [True, False, False, False])  # 只认可第一个标签可用。
-    assert actual.y[0] == np.log(np.float64(10.2) / np.float64(10.0))  # 保留同一收益率公式和精度。
-    assert np.isnan(actual.y[1:4]).all()  # 其余候选按原规则使用 NaN 收益率。
+    kept = np.searchsorted(actual.positions, predictions)  # 根据原时段内预测分钟定位各保留行。
+    expected_rows = np.searchsorted(expected.positions, predictions)  # 独立定位无异常时的四条基准行。
+    np.testing.assert_array_equal(actual.positions[kept], predictions)  # 目标缺失、无效或零成交均保留原候选。
+    expected_reasons = ("accepted", "missing_target", "invalid_target", "zero_volume_at_entry")  # 记录四个已知端点结果。
+    np.testing.assert_array_equal(np.asarray(actual.reasons)[predictions], expected_reasons)  # 按原时段预测分钟核对。
+    np.testing.assert_array_equal(actual.x[kept], expected.x[expected_rows])  # 未来异常不改变四个候选的输入。
+    np.testing.assert_array_equal(actual.label_valid[kept], [True, False, False, False])  # 只认可第一个标签。
+    assert actual.y[kept[0]] == np.log(np.float64(10.2) / np.float64(10.0))  # 根据同一根的开收核对收益率和精度。
+    assert np.isnan(actual.y[kept[1:]]).all()  # 无效端点返回缺失标签。
 
 
 @pytest.mark.parametrize(  # 比较预测后停牌与不相交边界的不同结果。
@@ -113,7 +114,7 @@ def test_scalar_target_label_preserves_halt_precedence(halt_boundary, entry_miss
     prediction_seconds = minutes[t] * 60  # 将预测分钟的结束时间转为秒。
     target_seconds = minutes[target] * 60  # 将目标分钟的结束时间转为秒。
     intervals = {  # 设置跨预测到目标区间的三种停牌关系。
-        "inside": (prediction_seconds + 60, target_seconds - 60),  # 区间落在预测之后且目标之前。
+        "inside": (prediction_seconds + 10, target_seconds - 10),  # 区间落在预测之后且目标之前。
         "starts_at_target": (target_seconds, target_seconds + 60),  # 区间从目标结束时才开始。
         "ends_at_prediction": (prediction_seconds - 60, prediction_seconds),  # 区间在预测结束时结束。
     }  # 已确定可直接传入原接口的停牌区间。

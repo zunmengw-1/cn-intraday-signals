@@ -1,4 +1,4 @@
-"""按交易日流式预测和验证五分钟收益率回归模型。
+"""按交易日流式预测和验证收益率回归模型，保留检查点原生收益期限。
 
 从 Qlib 和股票日元数据逐时段构造候选，将特征放入固定大小的推理批次。
 每天只保留候选位置、预测值和事后标签，可逐条导出预测，也可统计归一化 Huber 损失和两个方向的 Spearman 秩相关。
@@ -17,16 +17,19 @@ from torch.nn.functional import huber_loss  # 复用训练使用的 PyTorch Hube
 from src.data.metadata import Metadata  # 声明股票日元数据读取接口。
 from src.data.minutes import MinuteLibrary  # 声明 Qlib 分钟行情读取接口。
 from src.features.samples import (  # 复用已有样本和时间切分规则。
+    CANDIDATE_END_OFFSET,  # 读取正式采样器在连续时段末尾预留的分钟数。
     FEATURES,  # 取得模型输入特征的顺序和数量。
+    RETURN_LABEL,  # 读取正式采样器交付的标签定义。
     TRADING_MINUTES,  # 取得一天中全部连续竞价分钟。
     WINDOW,  # 取得历史窗口长度。
     SessionSamples,  # 声明单时段构造的样本数组及标签接口。
-    sample_session,  # 由正式样本规则构造候选和五分钟标签。
+    sample_session,  # 由正式样本规则构造候选及自然有效标签。
     sampling_conditions,  # 将股票日元数据转成限价和停牌条件。
     split_for,  # 检查预测日期在研究期内以及验证日期属于验证集。
     stock_day_reason,  # 确定各股票日在研究范围内。
     stock_day_sessions,  # 复用正式的连续竞价时段切片。
 )  # 完成数据和样本接口导入。
+from src.models.tcn import target_metadata  # 取得模型的原生收益期限和候选边界。
 from src.models.training_data import (  # 使用统一的特征输入接口。
     prepare_model_inputs,  # 复用训练入口的模型通道组装规则。
 )  # 完成特征接口导入。
@@ -61,6 +64,7 @@ def _date_sessions(  # 逐股、逐时段读取当日的候选。
     metadata: Metadata,  # 由调用方打开的股票日元数据。
     day: str,  # 北京时间下的 ISO 交易日。
     max_stock_days: int | None,  # 试跑时限制进入分钟读取的合格股票数。
+    candidate_end_offset: int,  # 模型在时段末尾预留的分钟数。
 ) -> Iterator[tuple[int, str, np.ndarray, SessionSamples]]:  # 返回股票行与代码、分钟列及同序样本数组。
     """每次返回一段行情的日期矩阵行、规范代码、候选分钟列和样本数组。读取异常原样传出。"""
     stock_days = _eligible_stock_days(library, metadata, day)  # 取得稳定的合格股票顺序。
@@ -69,7 +73,8 @@ def _date_sessions(  # 逐股、逐时段读取当日的候选。
         for _, minutes, bars, excluded in stock_day_sessions(library, code, day, historical_code):  # 读取时段并沿用例外规则。
             if excluded:  # 已排除的时段无法产生候选。
                 continue  # 避免不必要的特征和标签计算。
-            session = sample_session(bars, minutes, bounds, halts)  # 应用正式采样口径。
+            stop = len(minutes) - (candidate_end_offset - CANDIDATE_END_OFFSET)  # 旧模型在上午和下午各少出四个分。
+            session = sample_session(bars[:stop], minutes[:stop], bounds, halts)  # 用原生出分范围构造候选，输入窗口仍以 t 为止。
             columns = np.searchsorted(_MINUTES, np.asarray(minutes)[session.positions])  # 将候选时钟分钟映射到全天矩阵列。
             yield row, code, columns, session  # 交付与股票代码及原预测时点对齐的时段结果。
 
@@ -146,12 +151,15 @@ def _predict_date(  # 生成指定交易日的全部合格候选预测。
             raise ValueError("Model must emit one return prediction per sample")  # 明确报告输出形状不符。
         predictions[batch_rows[:count], batch_columns[:count]] = output.cpu().numpy()  # 按原股票和分钟保存预测。
 
-    for row, code, columns, session in _date_sessions(library, metadata, day, max_stock_days):  # 依次获取同日各股票的候选。
+    boundary = getattr(model, "candidate_end_offset_minutes", CANDIDATE_END_OFFSET)  # 还原训练时使用的时段末尾边界。
+    current_label = getattr(model, "return_label", RETURN_LABEL) == RETURN_LABEL  # 只接收与模型收益公式相同的事后标签。
+    for row, code, columns, session in _date_sessions(library, metadata, day, max_stock_days, boundary):  # 依次获取同日各股票的候选。
         count = len(columns)  # 候选数包括随后无法观测到标签的窗口。
         used_rows = row + 1  # 更新当天有时段数据的股票行范围。
         codes[row] = code  # 把该股票行与规范证券代码对齐。
         candidate_mask[row, columns] = True  # 不以事后标签是否存在作为预测条件。
-        labels[row, columns] = session.y  # 收益率按候选原时点保存，缺失标签保留为 NaN。
+        if current_label:  # 旧五分钟权重的纯出分路径不读取一分钟收益作为实际值。
+            labels[row, columns] = session.y  # 保留缺失标签，出分不依赖标签可用性。
         start = 0  # 开始复制当前时段的窗口。
         while start < count:  # 若当前批空间不足，则分段取完该时段的窗口。
             copied = min(batch_size - size, count - start)  # 计算当前批剩余容量可接收的条数。
@@ -169,10 +177,17 @@ def _predict_date(  # 生成指定交易日的全部合格候选预测。
 
     return (  # 只保留读取范围实际用到的股票行。
         codes[:used_rows],  # 与以下矩阵行对齐的股票代码。
-        labels[:used_rows],  # 可观测的实际五分钟收益率。
-        predictions[:used_rows],  # 候选窗口模型给出的五分钟收益率预测。
+        labels[:used_rows],  # 可观测的实际原生收益率。
+        predictions[:used_rows],  # 候选窗口模型给出的原生收益率预测。
         candidate_mask[:used_rows],  # 表示每个时点是否通过预测资格筛选。
     )  # 完成当日结果的交付。
+
+
+def _require_current_label(model: torch.nn.Module) -> None:  # 核对采样器生成的标签能否用于该权重。
+    """model 为即将作带标签验证或预测的模型。五分钟历史模型须使用纯出分接口。"""
+    label = getattr(model, "return_label", RETURN_LABEL)  # 取得模型原生目标，外部基准默认预测当前收益率。
+    if label != RETURN_LABEL:  # 避免将一分钟实际收益配给其他期限的权重。
+        raise ValueError(f"模型标签为 {label}，当前采样标签为 {RETURN_LABEL}；纯出分请用 predict_day(..., include_labels=False)")  # 说明可用入口。
 
 
 def _evaluate_date(  # 使用共享预测结果计算一天的秩相关和验证损失。
@@ -185,6 +200,7 @@ def _evaluate_date(  # 使用共享预测结果计算一天的秩相关和验证
     max_stock_days: int | None,  # 试跑时每个验证日的合格股票上限。
 ) -> tuple[int, int, list[float], list[float], float, int]:  # 返回候选和有效标签数、两类有效组 IC、损失总和及配对数。
     """计算指定交易日的统计量，验证 Huber 始终以全局训练标签尺度归一化。"""
+    _require_current_label(model)  # 在读取行情或计算指标前核对期限。
     _, labels, predictions, candidate_mask = _predict_date(  # 只推理一次，再汇总当天的所有指标。
         model, library, metadata, day, batch_size, device, max_stock_days,  # 使用调用方确认的行情和批量配置。
     )  # 取得原始物理收益率，不在这里选择是否使用分钟尺度模型。
@@ -201,7 +217,8 @@ def _evaluate_date(  # 使用共享预测结果计算一天的秩相关和验证
     return candidates, labels_available, ts_valid, cs_valid, loss_total, loss_count  # 统一交付当天的统计量。
 
 
-def predict_day(  # 导出一个北京时间交易日内的所有合格候选预测。
+# 导出一个北京时间交易日内的所有合格候选预测，沿用原有公开参数并允许单独取预测。
+def predict_day(  # noqa: PLR0913
     model: torch.nn.Module,  # 已放到 device 的收益率模型。
     library: MinuteLibrary,  # 已打开的 Qlib 分钟行情读取器。
     metadata: Metadata,  # 已打开的股票日元数据读取器。
@@ -210,12 +227,16 @@ def predict_day(  # 导出一个北京时间交易日内的所有合格候选预
     batch_size: int,  # 最大并行推理的窗口数，尾批也会处理。
     device: torch.device | str,  # 模型和批次所在的 PyTorch 设备。
     max_stock_days_per_date: int | None = None,  # 默认遍历所有合格股票，试跑可以限制数量。
-) -> dict[str, np.ndarray]:  # 返回按规范代码和预测分钟排序的同长一维数组。
+    include_labels: bool = True,  # 默认交付实际收益；旧期限权重通过 False 只作原生出分。
+) -> dict[str, np.ndarray | str | int]:  # 返回按股票和分钟对齐的数组及模型级目标元数据。
     """交付 code、t、prediction、label 和 label_valid，t 为北京时间的 datetime64[m]。
 
-    预测和实际标签均为对数收益率。不具备事后标签的候选以 NaN 保留。
+    结果附模型原生标签、入场、退出、出分边界和掩码口径。include_labels=False 时
+    只交付代码、时刻、预测及其口径。带标签时，权重目标须与采样器一致，事后缺失填 NaN。
     日期或批量参数无效时抛出 ValueError，预测出现非有限值时抛出 FloatingPointError。
     """
+    if include_labels:  # 只有匹配目标的模型可以附带事后实际值。
+        _require_current_label(model)  # 在读取行情之前核对原生标签。
     split_for(day)  # 检查日期属于项目已定义的历史范围。
     if day not in library.dates:  # 检查实际行情库存在该交易日。
         raise ValueError(f"{day} is not a Qlib trading date")  # 避免为不可用的日期生成空预测。
@@ -236,15 +257,17 @@ def predict_day(  # 导出一个北京时间交易日内的所有合格候选预
     prediction = predictions[rows, columns]  # 取得候选时点的物理收益率预测。
     if not np.isfinite(prediction).all():  # 任何已进入候选的预测无效时停止交付。
         raise FloatingPointError(f"{day} has a non-finite return prediction")  # 明确报告无法导出的日期。
-    label = labels[rows, columns]  # 取得同一行的事后观测收益率。
-    label_valid = np.isfinite(label)  # 区分可观测和不可观测标签。
-    return {  # 交付能够直接构造时序结果表的等长数组。
+    result = {  # 交付预测时可得的股票、时刻、预测与原生目标元数据。
+        **target_metadata(model),  # 记录预测期限和两端行情定义。
         "code": codes[rows],  # 规范化的股票代码。
         "t": np.datetime64(day, "m") + _MINUTES[columns].astype("timedelta64[m]"),  # 以北京时间表示预测时点。
         "prediction": prediction,  # 该时点已知信息给出的预测。
-        "label": np.where(label_valid, label, np.nan),  # 填入事后标签，不可用时用 NaN 表示。
-        "label_valid": label_valid,  # 提供明确的标签可用性标记。
-    }  # 完成当日历史预测的交付。
+    }  # 纯出分路径到此已经完整。
+    if include_labels:  # 调用方需要匹配期限的事后标签。
+        label = labels[rows, columns]  # 抽取同一股票同一时点的标签。
+        result["label_valid"] = np.isfinite(label)  # 给出事后可评价的候选。
+        result["label"] = np.where(result["label_valid"], label, np.nan)  # 历史数据缺失时显式写入 NaN。
+    return result  # 保留全部出分候选。
 
 
 def evaluate(  # 在指定验证日期上计算覆盖率、秩相关和归一化 Huber 损失。
@@ -256,10 +279,10 @@ def evaluate(  # 在指定验证日期上计算覆盖率、秩相关和归一化
     batch_size: int,  # 推理批次的样本数上限，尾批也会处理。
     device: torch.device | str,  # 模型已放到的设备，输入移动到同一设备。
     max_stock_days_per_date: int | None = None,  # 默认遍历全部合格股票，试跑可限制每天股票数。
-) -> dict[str, int | float | None]:  # 输出可序列化为 JSON 的值。
+) -> dict[str, str | int | float | None]:  # 输出含原生期限的可序列化验证报告。
     """计算先组内排名再日内汇总的指标，各日期等权。
 
-    空名单、重复或非验证交易日和无效的批量参数抛出 ValueError。
+    目标与采样器不匹配、空名单、重复或非验证交易日和无效的批量参数均抛出 ValueError。
     无有效组时相应指标为 None，没有候选时覆盖率也为 None。
     Huber 对全部预测与标签均有限的样本等权。预测和标签都除以模型的 return_scale，
     默认尺度为 1，损失阈值为 1。没有可用配对时损失均值为 None。
@@ -306,6 +329,7 @@ def evaluate(  # 在指定验证日期上计算覆盖率、秩相关和归一化
         model.train(was_training)  # 允许训练循环直接继续下一轮。
 
     return {  # 交付覆盖率、Huber 损失、两个秩相关和相应计数。
+        **target_metadata(model),  # 为验证结果附上原生目标、候选边界和筛选口径。
         "ts_rank_ic": _average(ts_daily),  # 有效日期等权的时序秩相关。
         "cross_section_rank_ic": _average(cs_daily),  # 有效日期等权的截面秩相关。
         "candidates": candidates,  # 各日通过预测输入筛选的候选总数。

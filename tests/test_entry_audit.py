@@ -16,20 +16,20 @@ from src.data.minutes import (  # 定位合成行情里需要调整的字段。
 from src.features import sample_audit  # 调用正式审计构造及统计接口。
 
 
-def test_zero_volume_keeps_prediction_target_counts_separate_from_entry():  # 对照各端点独立口径。
-    """传入两个含缺失和零值的时段，核对独立入场统计以及原两端的统计。"""
-    volume = np.ones((2, 36))  # 每个时段可在第 29 和 30 行（从零起）预测。
-    volume[0, [29, 30, 34]] = 0  # 第一段预测端两次零成交，目标端一次，入场端一次。
-    volume[0, [31, 35]] = np.nan  # 第二个候选入场与目标端成交量都缺失。
+def test_zero_volume_counts_entry_and_exit_on_the_same_bar():  # 对照各端点独立口径。
+    """传入两个含缺失和零值的时段，逐项核对预测端以及重合的入场、退出端。"""
+    volume = np.ones((2, 32))  # 每个时段可在第 29 和 30 行（从零起）预测。
+    volume[0, [29, 30]] = 0  # 第一段预测端两次零成交，入场和退出端各一次。
+    volume[0, 31] = np.nan  # 第二个候选入场与目标端成交量都缺失。
     volume[1, 29] = -1  # 第二段首个候选的预测端成交量无效。
-    volume[1, [31, 34, 35]] = 0  # 第二段入场端一次、目标端两次零成交。
+    volume[1, 31] = 0  # 第二段入场和退出端各一次零成交。
 
     counts = sample_audit.zero_volume_counts(volume)  # 汇总时间合格的四个候选。
     summary = sample_audit.summarize_zero_volume(counts)  # 将各计数转成比例。
     assert summary["candidates_checked"] == 4  # 保留基于窗口和目标时间边界的分母。
     assert summary["candidates_with_unavailable_volume"] == 2  # 旧字段只涉及预测端和目标端。
-    assert [summary[field]["count"] for field in ("prediction", "target", "both", "either")] == [2, 3, 1, 4]  # 检查原两端计数。
-    assert summary["entry"] == {"count": 2, "share": 0.5}  # 入场端单独统计。
+    assert [summary[field]["count"] for field in ("prediction", "target", "both", "either")] == [2, 2, 1, 3]  # 联集扣除预测和目标同时零成交的一条。
+    assert summary["entry"] == summary["target"] == {"count": 2, "share": 0.5}  # 入场和退出端使用同一分钟的成交量。
     assert summary["candidates_with_unavailable_entry_volume"] == 1  # 入场端缺失不改变原字段。
 
 
@@ -40,10 +40,10 @@ def test_build_samples_records_entry_and_return_definition(tmp_path, monkeypatch
     library = SimpleNamespace(dates={day})  # 提供样本入口需要的交易日期。
     metadata = SimpleNamespace(historical_code=lambda stock, _: stock)  # 让历史代码与请求代码相同。
     daily = SimpleNamespace(preclose=Decimal("10.00"), intraday_halts=())  # 提供前收参考和空停复牌列表。
-    minutes = tuple(range(571, 607))  # 使用 09:31 至 10:06，时间合格预测时点为 10:00 和 10:01。
+    minutes = tuple(range(571, 603))  # 使用 09:31 至 10:02，时间合格预测时点为 10:00 和 10:01。
     bars = np.tile([10.0, 10.3, 9.8, 10.0, 2.0, 20.0, 1.0], (len(minutes), 1))  # 构造基础有效的分钟记录。
     bars[30, OPEN] = 10.1  # 首个预测的入场开盘价与预测收盘价不同。
-    bars[34, CLOSE] = 10.2  # 首个预测的目标收盘价为 10.2。
+    bars[30, CLOSE] = 10.2  # 首个预测的目标收盘价为 10.2。
     bars[31, [VOLUME, AMOUNT]] = 0  # 第二个预测的入场分钟零成交。
     monkeypatch.setattr(sample_audit, "stock_day_reason", lambda *_: ("eligible", daily))  # 提供合格股票日。
     monkeypatch.setattr(sample_audit, "stock_day_sessions", lambda *_: [("morning", minutes, bars, False)])  # 提供待审计的实际时段。
@@ -52,14 +52,17 @@ def test_build_samples_records_entry_and_return_definition(tmp_path, monkeypatch
     with (tmp_path / "decisions.csv").open(encoding="utf-8", newline="") as file:  # 逐列读取决策记录。
         decisions = {row["t"]: row for row in csv.DictReader(file)}  # 按预测分钟快速定位候选。
     first, second = decisions["10:00"], decisions["10:01"]  # 取出两条实际写入的候选记录。
-    assert (first["entry"], first["target"], first["label_valid"]) == ("10:01", "10:05", "True")  # 检查两端时刻。
+    assert (first["entry"], first["target"], first["label_valid"]) == ("10:01", "10:01", "True")  # 检查两端时刻。
     assert (second["entry"], second["reason"], second["label_valid"]) == ("10:02", "zero_volume_at_entry", "False")  # 记入入场原因。
     with np.load(tmp_path / "samples.npz") as archive:  # 核验模型读取的样本数组。
         np.testing.assert_array_equal(archive["label_valid"], [True, False])  # 保留第一条有效标签并掩蔽第二条。
         np.testing.assert_allclose(archive["y"], [np.log(10.2 / 10.1), np.nan])  # 确认收益以入场开盘为分母。
+        assert archive["entry_offset_minutes"].item() == archive["horizon_minutes"].item() == 1  # NPZ 记录同一分钟开盘与收盘。
+        assert archive["candidate_end_offset_minutes"].item() == 1  # 从时段结束倒推一个分钟确定最晚出分。
         label = archive["return_label"].item()  # 读取无需反序列化对象的口径标识。
     audit = json.loads((tmp_path / "audit.json").read_text(encoding="utf-8"))  # 读取此次建样口径。
-    assert label == audit["return_label"] == "next_open_to_t_plus_5_close"  # 输出使用一致的标签定义。
-    assert audit["entry_offset_minutes"] == 1 and audit["horizon_minutes"] == 5  # 两端时点都相对预测分钟定义。
+    assert label == audit["return_label"] == "next_open_to_t_plus_1_close"  # 输出使用一致的标签定义。
+    assert audit["entry_offset_minutes"] == 1 and audit["horizon_minutes"] == 1  # 两端时点都相对预测分钟定义。
+    assert audit["candidate_end_offset_minutes"] == 1  # JSON 同样记录时段末出分边界。
     assert audit["zero_volume_occurrences"]["entry"] == {"count": 1, "share": 0.5}  # 独立统计入场端。
     assert audit["splits"]["train"]["zero_volume_at_entry_share_of_written_candidates"] == 0.5  # 分开统计标签状态。

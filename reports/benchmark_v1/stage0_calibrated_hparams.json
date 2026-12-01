@@ -1,0 +1,745 @@
+{
+  "eval_scale": 0.00163853,
+  "val_tune_days": [
+    "2026-01-05",
+    "2026-01-12",
+    "2026-01-19",
+    "2026-01-26",
+    "2026-02-02",
+    "2026-02-09",
+    "2026-02-24",
+    "2026-03-03",
+    "2026-03-10",
+    "2026-03-17",
+    "2026-03-24",
+    "2026-03-31"
+  ],
+  "neural_best_lr": {
+    "shallow_mlp": 0.003,
+    "res_mlp": 0.003,
+    "tcn16": 0.003,
+    "tcn32": 0.003,
+    "gru48": 0.001
+  },
+  "lgbm_best": {
+    "num_leaves": 31,
+    "min_child_samples": 1000,
+    "learning_rate": 0.03,
+    "best_iteration": 793
+  },
+  "neural_sweep": {
+    "shallow_mlp": {
+      "3e-04": {
+        "huber_uni": 0.30812383191333004,
+        "cs_rank_ic": 0.03899601628099538,
+        "ts_rank_ic": 0.023006688911726483
+      },
+      "1e-03": {
+        "huber_uni": 0.30723729373028724,
+        "cs_rank_ic": 0.05610435036043481,
+        "ts_rank_ic": 0.03198727216676803
+      },
+      "3e-03": {
+        "huber_uni": 0.30698989955913497,
+        "cs_rank_ic": 0.0633005745583997,
+        "ts_rank_ic": 0.030376360118447507
+      }
+    },
+    "res_mlp": {
+      "3e-04": {
+        "huber_uni": 0.3079693020449006,
+        "cs_rank_ic": 0.026563213119247375,
+        "ts_rank_ic": 0.02590688683920298
+      },
+      "1e-03": {
+        "huber_uni": 0.3077883137162598,
+        "cs_rank_ic": 0.03627026699242396,
+        "ts_rank_ic": 0.026931405607500916
+      },
+      "3e-03": {
+        "huber_uni": 0.3071275270948232,
+        "cs_rank_ic": 0.06182968921320326,
+        "ts_rank_ic": 0.02870590623860432
+      }
+    },
+    "tcn16": {
+      "3e-04": {
+        "huber_uni": 0.30798095377399504,
+        "cs_rank_ic": 0.018351622407115648,
+        "ts_rank_ic": 0.017010485186844625
+      },
+      "1e-03": {
+        "huber_uni": 0.30780526113030493,
+        "cs_rank_ic": 0.030253311096239244,
+        "ts_rank_ic": 0.02361258187738498
+      },
+      "3e-03": {
+        "huber_uni": 0.30699822602287624,
+        "cs_rank_ic": 0.05852813349727484,
+        "ts_rank_ic": 0.025500502225082083
+      }
+    },
+    "tcn32": {
+      "3e-04": {
+        "huber_uni": 0.3078729535571098,
+        "cs_rank_ic": 0.027673248651186547,
+        "ts_rank_ic": 0.01799085297971512
+      },
+      "1e-03": {
+        "huber_uni": 0.3074789601805736,
+        "cs_rank_ic": 0.05012348871132813,
+        "ts_rank_ic": 0.028021642658517212
+      },
+      "3e-03": {
+        "huber_uni": 0.3068278816471933,
+        "cs_rank_ic": 0.06288343181687313,
+        "ts_rank_ic": 0.025356905583569758
+      }
+    },
+    "gru48": {
+      "3e-04": {
+        "huber_uni": 0.3072318703106434,
+        "cs_rank_ic": 0.05467124301170323,
+        "ts_rank_ic": 0.026091510789349463
+      },
+      "1e-03": {
+        "huber_uni": 0.30688626914081557,
+        "cs_rank_ic": 0.06518659907631774,
+        "ts_rank_ic": 0.03135955543021093
+      },
+      "3e-03": {
+        "huber_uni": 0.3069005455244816,
+        "cs_rank_ic": 0.06537071773055034,
+        "ts_rank_ic": 0.03016108955356704
+      }
+    }
+  },
+  "lgbm_sweep": {
+    "lgb_l31_m1000_lr0.03": {
+      "num_leaves": 31,
+      "min_child_samples": 1000,
+      "learning_rate": 0.03,
+      "best_iteration": 793,
+      "huber_uni": 0.3071836928824999,
+      "cs_rank_ic": 0.05757103141210331,
+      "ts_rank_ic": 0.03380337969259762
+    },
+    "lgb_l63_m500_lr0.03": {
+      "num_leaves": 63,
+      "min_child_samples": 500,
+      "learning_rate": 0.03,
+      "best_iteration": 786,
+      "huber_uni": 0.307184116913571,
+      "cs_rank_ic": 0.0569043715715718,
+      "ts_rank_ic": 0.033033990088921945
+    },
+    "lgb_l127_m200_lr0.03": {
+      "num_leaves": 127,
+      "min_child_samples": 200,
+      "learning_rate": 0.03,
+      "best_iteration": 621,
+      "huber_uni": 0.3072201700737787,
+      "cs_rank_ic": 0.05564977757537232,
+      "ts_rank_ic": 0.03257253037398248
+    },
+    "lgb_l31_m1000_lr0.05": {
+      "num_leaves": 31,
+      "min_child_samples": 1000,
+      "learning_rate": 0.05,
+      "best_iteration": 548,
+      "huber_uni": 0.3071852353726011,
+      "cs_rank_ic": 0.05693434391419069,
+      "ts_rank_ic": 0.03320689147182469
+    },
+    "lgb_l63_m500_lr0.05": {
+      "num_leaves": 63,
+      "min_child_samples": 500,
+      "learning_rate": 0.05,
+      "best_iteration": 397,
+      "huber_uni": 0.3072140851174324,
+      "cs_rank_ic": 0.05561035138740686,
+      "ts_rank_ic": 0.032602258282457164
+    },
+    "lgb_l127_m200_lr0.05": {
+      "num_leaves": 127,
+      "min_child_samples": 200,
+      "learning_rate": 0.05,
+      "best_iteration": 243,
+      "huber_uni": 0.3072629522977144,
+      "cs_rank_ic": 0.05421895823837442,
+      "ts_rank_ic": 0.03286662217198314
+    }
+  },
+  "neural_train_logs": {
+    "shallow_mlp_lr_3e-04": {
+      "name": "shallow_mlp_lr_3e-04",
+      "arch": "shallow_mlp",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.30812383191333004,
+      "best_val_cs_ic": 0.03899601628099538,
+      "best_val_ts_ic": 0.023006688911726483,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/shallow_mlp_lr_3e-04.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3104941588546383,
+          "val_cs_ic": 0.01999367071838738,
+          "val_ts_ic": 0.011314189275301256
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3087648355480041,
+          "val_cs_ic": 0.03256408212282617,
+          "val_ts_ic": 0.021869859345499936
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3082415059609839,
+          "val_cs_ic": 0.036971170502865185,
+          "val_ts_ic": 0.02122520638647599
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30812383191333004,
+          "val_cs_ic": 0.03899601628099538,
+          "val_ts_ic": 0.023006688911726483
+        }
+      ]
+    },
+    "shallow_mlp_lr_1e-03": {
+      "name": "shallow_mlp_lr_1e-03",
+      "arch": "shallow_mlp",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.30723729373028724,
+      "best_val_cs_ic": 0.05610435036043481,
+      "best_val_ts_ic": 0.03198727216676803,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/shallow_mlp_lr_1e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.30837970242202717,
+          "val_cs_ic": 0.03412777306247997,
+          "val_ts_ic": 0.014268369467473856
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3075963192435416,
+          "val_cs_ic": 0.04774606490760943,
+          "val_ts_ic": 0.028483270715923298
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3073319649305212,
+          "val_cs_ic": 0.05336974198720107,
+          "val_ts_ic": 0.03002228903173529
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30723729373028724,
+          "val_cs_ic": 0.05610435036043481,
+          "val_ts_ic": 0.03198727216676803
+        }
+      ]
+    },
+    "shallow_mlp_lr_3e-03": {
+      "name": "shallow_mlp_lr_3e-03",
+      "arch": "shallow_mlp",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.30698989955913497,
+      "best_val_cs_ic": 0.0633005745583997,
+      "best_val_ts_ic": 0.030376360118447507,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/shallow_mlp_lr_3e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.30785860554585065,
+          "val_cs_ic": 0.0407493525277213,
+          "val_ts_ic": 0.014672675145437802
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3072673580218485,
+          "val_cs_ic": 0.05777689652011795,
+          "val_ts_ic": 0.03185892727170695
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.307090089290194,
+          "val_cs_ic": 0.06121746764588453,
+          "val_ts_ic": 0.031103130432458045
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30698989955913497,
+          "val_cs_ic": 0.0633005745583997,
+          "val_ts_ic": 0.030376360118447507
+        }
+      ]
+    },
+    "res_mlp_lr_3e-04": {
+      "name": "res_mlp_lr_3e-04",
+      "arch": "res_mlp",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.3079693020449006,
+      "best_val_cs_ic": 0.026563213119247375,
+      "best_val_ts_ic": 0.02590688683920298,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/res_mlp_lr_3e-04.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3081013920205618,
+          "val_cs_ic": 0.016017360282597225,
+          "val_ts_ic": 0.022590599363130667
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3080229980540702,
+          "val_cs_ic": 0.022295245558262945,
+          "val_ts_ic": 0.02416708578057399
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3079854211070834,
+          "val_cs_ic": 0.02568441809905114,
+          "val_ts_ic": 0.025649424560958863
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.3079693020449006,
+          "val_cs_ic": 0.026563213119247375,
+          "val_ts_ic": 0.02590688683920298
+        }
+      ]
+    },
+    "res_mlp_lr_1e-03": {
+      "name": "res_mlp_lr_1e-03",
+      "arch": "res_mlp",
+      "feature_set": "raw6",
+      "best_step": 3000,
+      "best_val_huber": 0.3077883137162598,
+      "best_val_cs_ic": 0.03627026699242396,
+      "best_val_ts_ic": 0.026931405607500916,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/res_mlp_lr_1e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3079916022062517,
+          "val_cs_ic": 0.024991245082048977,
+          "val_ts_ic": 0.02256511669235242
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.30786093340094817,
+          "val_cs_ic": 0.030038682104668767,
+          "val_ts_ic": 0.021521772916383977
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3077883137162598,
+          "val_cs_ic": 0.03627026699242396,
+          "val_ts_ic": 0.026931405607500916
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30779046833270535,
+          "val_cs_ic": 0.03803126220807703,
+          "val_ts_ic": 0.026464341967384033
+        }
+      ]
+    },
+    "res_mlp_lr_3e-03": {
+      "name": "res_mlp_lr_3e-03",
+      "arch": "res_mlp",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.3071275270948232,
+      "best_val_cs_ic": 0.06182968921320326,
+      "best_val_ts_ic": 0.02870590623860432,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/res_mlp_lr_3e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3078925963134679,
+          "val_cs_ic": 0.02725210191330245,
+          "val_ts_ic": 0.01751433620827634
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3076669518884372,
+          "val_cs_ic": 0.047759272306594575,
+          "val_ts_ic": 0.02903368392107865
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3072780875986544,
+          "val_cs_ic": 0.05749095472227773,
+          "val_ts_ic": 0.026868259800763777
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.3071275270948232,
+          "val_cs_ic": 0.06182968921320326,
+          "val_ts_ic": 0.02870590623860432
+        }
+      ]
+    },
+    "tcn16_lr_3e-04": {
+      "name": "tcn16_lr_3e-04",
+      "arch": "tcn16",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.30798095377399504,
+      "best_val_cs_ic": 0.018351622407115648,
+      "best_val_ts_ic": 0.017010485186844625,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/tcn16_lr_3e-04.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3081600062609417,
+          "val_cs_ic": 0.008116000538318914,
+          "val_ts_ic": 0.00943952572179274
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3080193070845867,
+          "val_cs_ic": 0.014876196916271482,
+          "val_ts_ic": 0.01482859688221832
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3080026144581382,
+          "val_cs_ic": 0.01739356661707162,
+          "val_ts_ic": 0.01625965247611589
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30798095377399504,
+          "val_cs_ic": 0.018351622407115648,
+          "val_ts_ic": 0.017010485186844625
+        }
+      ]
+    },
+    "tcn16_lr_1e-03": {
+      "name": "tcn16_lr_1e-03",
+      "arch": "tcn16",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.30780526113030493,
+      "best_val_cs_ic": 0.030253311096239244,
+      "best_val_ts_ic": 0.02361258187738498,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/tcn16_lr_1e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.30803244568512456,
+          "val_cs_ic": 0.01666112417488031,
+          "val_ts_ic": 0.015137813210509181
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.30791554038579666,
+          "val_cs_ic": 0.023607571078236658,
+          "val_ts_ic": 0.019601410008066696
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.30783298297562817,
+          "val_cs_ic": 0.02874651677718092,
+          "val_ts_ic": 0.02360825012023496
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30780526113030493,
+          "val_cs_ic": 0.030253311096239244,
+          "val_ts_ic": 0.02361258187738498
+        }
+      ]
+    },
+    "tcn16_lr_3e-03": {
+      "name": "tcn16_lr_3e-03",
+      "arch": "tcn16",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.30699822602287624,
+      "best_val_cs_ic": 0.05852813349727484,
+      "best_val_ts_ic": 0.025500502225082083,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/tcn16_lr_3e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3080022379941801,
+          "val_cs_ic": 0.02287101769398028,
+          "val_ts_ic": 0.016042995017064802
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.30773690502078416,
+          "val_cs_ic": 0.03612126892320292,
+          "val_ts_ic": 0.028219002477252123
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3070624206578148,
+          "val_cs_ic": 0.05720854188819833,
+          "val_ts_ic": 0.027148034746701733
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30699822602287624,
+          "val_cs_ic": 0.05852813349727484,
+          "val_ts_ic": 0.025500502225082083
+        }
+      ]
+    },
+    "tcn32_lr_3e-04": {
+      "name": "tcn32_lr_3e-04",
+      "arch": "tcn32",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.3078729535571098,
+      "best_val_cs_ic": 0.027673248651186547,
+      "best_val_ts_ic": 0.01799085297971512,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/tcn32_lr_3e-04.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3082222866456338,
+          "val_cs_ic": 0.011064204754918497,
+          "val_ts_ic": 0.009726874300654024
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3079928017555732,
+          "val_cs_ic": 0.01956848473025549,
+          "val_ts_ic": 0.014056733328688549
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3079154811772216,
+          "val_cs_ic": 0.025107083237903668,
+          "val_ts_ic": 0.016775724582284872
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.3078729535571098,
+          "val_cs_ic": 0.027673248651186547,
+          "val_ts_ic": 0.01799085297971512
+        }
+      ]
+    },
+    "tcn32_lr_1e-03": {
+      "name": "tcn32_lr_1e-03",
+      "arch": "tcn32",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.3074789601805736,
+      "best_val_cs_ic": 0.05012348871132813,
+      "best_val_ts_ic": 0.028021642658517212,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/tcn32_lr_1e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.30803547297441364,
+          "val_cs_ic": 0.012972151795605529,
+          "val_ts_ic": 0.010748819113472937
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.307891025034005,
+          "val_cs_ic": 0.02787469122668139,
+          "val_ts_ic": 0.02138525139078909
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.3076230893986537,
+          "val_cs_ic": 0.041576846124634255,
+          "val_ts_ic": 0.023039299696132734
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.3074789601805736,
+          "val_cs_ic": 0.05012348871132813,
+          "val_ts_ic": 0.028021642658517212
+        }
+      ]
+    },
+    "tcn32_lr_3e-03": {
+      "name": "tcn32_lr_3e-03",
+      "arch": "tcn32",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.3068278816471933,
+      "best_val_cs_ic": 0.06288343181687313,
+      "best_val_ts_ic": 0.025356905583569758,
+      "final_step": 4000,
+      "elapsed_sec": 754.7459858935326,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/tcn32_lr_3e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3079260590011128,
+          "val_cs_ic": 0.03925850294443293,
+          "val_ts_ic": 0.02085144369549281
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3072889070549257,
+          "val_cs_ic": 0.0573793652804219,
+          "val_ts_ic": 0.022734430267643022
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.30690497886286766,
+          "val_cs_ic": 0.06290293778662312,
+          "val_ts_ic": 0.030308033884204503
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.3068278816471933,
+          "val_cs_ic": 0.06288343181687313,
+          "val_ts_ic": 0.025356905583569758
+        }
+      ]
+    },
+    "gru48_lr_3e-04": {
+      "name": "gru48_lr_3e-04",
+      "arch": "gru48",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.3072318703106434,
+      "best_val_cs_ic": 0.05467124301170323,
+      "best_val_ts_ic": 0.026091510789349463,
+      "final_step": 4000,
+      "elapsed_sec": 451.0784779395908,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/gru48_lr_3e-04.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.30774051945891373,
+          "val_cs_ic": 0.04338170745273826,
+          "val_ts_ic": 0.0320047244562583
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3075331990915587,
+          "val_cs_ic": 0.05085226672077653,
+          "val_ts_ic": 0.025516107399090233
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.30728671827681653,
+          "val_cs_ic": 0.05354467794998239,
+          "val_ts_ic": 0.025799139977024654
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.3072318703106434,
+          "val_cs_ic": 0.05467124301170323,
+          "val_ts_ic": 0.026091510789349463
+        }
+      ]
+    },
+    "gru48_lr_1e-03": {
+      "name": "gru48_lr_1e-03",
+      "arch": "gru48",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.30688626914081557,
+      "best_val_cs_ic": 0.06518659907631774,
+      "best_val_ts_ic": 0.03135955543021093,
+      "final_step": 4000,
+      "elapsed_sec": 451.0784779395908,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/gru48_lr_1e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3076082996512868,
+          "val_cs_ic": 0.053379245505727556,
+          "val_ts_ic": 0.025736755657960696
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3073092992451134,
+          "val_cs_ic": 0.06325149338064816,
+          "val_ts_ic": 0.027442184717345997
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.30691911009626666,
+          "val_cs_ic": 0.06532073767559825,
+          "val_ts_ic": 0.032035510603319196
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.30688626914081557,
+          "val_cs_ic": 0.06518659907631774,
+          "val_ts_ic": 0.03135955543021093
+        }
+      ]
+    },
+    "gru48_lr_3e-03": {
+      "name": "gru48_lr_3e-03",
+      "arch": "gru48",
+      "feature_set": "raw6",
+      "best_step": 4000,
+      "best_val_huber": 0.3069005455244816,
+      "best_val_cs_ic": 0.06537071773055034,
+      "best_val_ts_ic": 0.03016108955356704,
+      "final_step": 4000,
+      "elapsed_sec": 451.0784779395908,
+      "checkpoint_path": "outputs/benchmark_v1/stage0/neural/gru48_lr_3e-03.pt",
+      "history": [
+        {
+          "step": 1000,
+          "val_huber": 0.3074358248293086,
+          "val_cs_ic": 0.06280033423845913,
+          "val_ts_ic": 0.03997484849396487
+        },
+        {
+          "step": 2000,
+          "val_huber": 0.3073247335376724,
+          "val_cs_ic": 0.06468298250192307,
+          "val_ts_ic": 0.030204820428937237
+        },
+        {
+          "step": 3000,
+          "val_huber": 0.306950848807732,
+          "val_cs_ic": 0.06364717208588938,
+          "val_ts_ic": 0.02796544169820714
+        },
+        {
+          "step": 4000,
+          "val_huber": 0.3069005455244816,
+          "val_cs_ic": 0.06537071773055034,
+          "val_ts_ic": 0.03016108955356704
+        }
+      ]
+    }
+  }
+}

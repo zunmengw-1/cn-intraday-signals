@@ -20,10 +20,11 @@ from src.data.minutes import (  # 获取价量检查涉及的字段和时间格�
     clock_text,  # 将分钟位置格式化为 HH:MM。
 )  # 完成原始行情符号的导入。
 from src.features.samples import (  # 复用训练读取使用的采样规则。
+    CANDIDATE_END_OFFSET,  # 每个连续竞价时段末尾为取得目标所需预留的分钟数。
     ENTRY_OFFSET,  # 入场分钟线距预测时点的分钟数。
     FEATURES,  # 特征名和排列顺序。
     HORIZON,  # 目标分钟线距预测时点的分钟数。
-    RETURN_LABEL,  # 标识下一分钟开盘至第五分钟收盘的收益率口径。
+    RETURN_LABEL,  # 标识下一分钟开盘至同一分钟收盘的收益率口径。
     TICK,  # 最小报价单位。
     WINDOW,  # 输入窗口的分钟数。
     input_quality,  # 各分钟行情的基础有效性检查。
@@ -64,8 +65,8 @@ def zero_volume_counts(volume):  # 分别统计预测、入场和目标分钟的
     原有成交量不可用统计均只涉及预测和目标分钟。入场成交量不可用另计。
     """
     first = WINDOW - 1  # 第一个具备完整输入窗口的行位置。
-    prediction = volume[..., first:-HORIZON]  # 截取能在当前时段内找到目标的预测端。
-    target = volume[..., first + HORIZON:]  # 对齐各预测端之后第 5 分钟的目标端。
+    prediction = volume[..., first:-CANDIDATE_END_OFFSET]  # 分母只包含完整历史和同一时段目标都可取得的位置。
+    target = volume[..., first + HORIZON:]  # 将每个预测分钟对齐到下一根的成交量。
     entry_start = first + ENTRY_OFFSET  # 定位时间合格候选的首个入场分钟。
     entry = volume[..., entry_start:entry_start + prediction.shape[-1]]  # 对齐同一批候选的入场成交量。
     prediction_zero = prediction == 0  # 标记预测端为零的候选。
@@ -247,6 +248,9 @@ def build_samples(library, metadata, requests, output):  # 建样并写出小批
         split=np.array(splits, dtype="U10"),  # 保存训练、验证或测试的标识。
         features=np.array(FEATURES),  # 保存输入各列的名称。
         return_label=np.array(RETURN_LABEL),  # 保存无须反序列化对象的标签口径标识。
+        entry_offset_minutes=np.array(ENTRY_OFFSET),  # 保存入场开盘价距预测分钟的偏移。
+        horizon_minutes=np.array(HORIZON),  # 保存退出收盘价距预测分钟的偏移。
+        candidate_end_offset_minutes=np.array(CANDIDATE_END_OFFSET),  # 保存出分网格在时段末尾预留的分钟数。
     )  # 完成样本文件写入。
     all_zero_volume = Counter()  # 汇总所有数据集的端点计数。
     for counts in per_split.values():  # 依次生成每个数据集的审计统计。
@@ -277,6 +281,7 @@ def build_samples(library, metadata, requests, output):  # 建样并写出小批
         "return_label": RETURN_LABEL,  # 标识使用入场开盘和目标收盘计算对数收益。
         "entry_offset_minutes": ENTRY_OFFSET,  # 保存入场分钟线相对预测时点的偏移。
         "horizon_minutes": HORIZON,  # 保存目标分钟线相对预测时点的偏移。
+        "candidate_end_offset_minutes": CANDIDATE_END_OFFSET,  # 保存出分网格在时段末尾预留的分钟数。
         "features": FEATURES,  # 明确输入列的顺序。
         "stock_days_requested": len(requests),  # 记录请求处理的股票日总数。
         "samples_written": len(labels),  # 记录保留候选总数。
